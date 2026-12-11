@@ -1,0 +1,497 @@
+import Foundation
+import SwiftUI
+import UIKit
+import FirebaseCore
+import FirebaseAuth
+import FirebaseFirestore
+import GoogleSignIn
+
+@MainActor
+final class MessengerStore: ObservableObject {
+    @Published var isFirebaseConfigured: Bool
+    @Published var currentUser: FirebaseAuth.User?
+    @Published var userProfile: UserProfile?
+    @Published var isAdmin: Bool = false
+    @Published var chats: [ChatThread] = []
+    @Published var messages: [ChatMessage] = []
+    @Published var calls: [CallSession] = []
+    @Published var activeCall: CallSession?
+
+    // Admin read-only streams (populated only when isAdmin == true)
+    @Published var adminUsers: [UserProfile] = []
+    @Published var adminChats: [ChatThread] = []
+    @Published var adminMessages: [ChatMessage] = []
+
+    // Flash & UI Preferences
+    @AppStorage("flashOnSilent") var flashOnSilent: Bool = true
+    @AppStorage("flashPattern") var flashPatternRaw: String = FlashPattern.PULSE.rawValue
+    @Published var errorMessage: String?
+    @Published var statusBanner: String?
+    @Published var isBusy: Bool = false
+
+    let torchController = SilentTorchController()
+
+    private var authHandle: AuthStateDidChangeListenerHandle?
+    private var profileListener: ListenerRegistration?
+    private var chatsListener: ListenerRegistration?
+    private var messagesListener: ListenerRegistration?
+    private var callsListener: ListenerRegistration?
+    private var adminUsersListener: ListenerRegistration?
+    private var adminChatsListener: ListenerRegistration?
+    private var adminMessagesListener: ListenerRegistration?
+
+    private var lastTriggeredCallId: String?
+
+    var flashPattern: FlashPattern {
+        get { FlashPattern(rawValue: flashPatternRaw) ?? .PULSE }
+        set { flashPatternRaw = newValue.rawValue }
+    }
+
+    private var db: Firestore? {
+        guard isFirebaseConfigured else { return nil }
+        return Firestore.firestore(database: RonaConfig.databaseId)
+    }
+
+    init() {
+        let configured = FirebaseApp.app() != nil
+        self.isFirebaseConfigured = configured
+        if configured {
+            attachAuthListener()
+        }
+    }
+
+    private func attachAuthListener() {
+        authHandle = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.currentUser = user
+                let verifiedAdmin = (user?.isEmailVerified == true) &&
+                    (user?.email?.caseInsensitiveCompare(RonaConfig.adminEmail) == .orderedSame)
+                self.isAdmin = verifiedAdmin
+
+                self.clearDataListeners()
+                if let user {
+                    await self.ensureUserRegistered(user: user)
+                    self.startUserListeners(uid: user.uid, isAdmin: verifiedAdmin)
+                } else {
+                    self.userProfile = nil
+                    self.chats = []
+                    self.messages = []
+                    self.calls = []
+                    self.activeCall = nil
+                    self.adminUsers = []
+                    self.adminChats = []
+                    self.adminMessages = []
+                    self.torchController.stopFlashing()
+                }
+            }
+        }
+    }
+
+    private func clearDataListeners() {
+        profileListener?.remove(); profileListener = nil
+        chatsListener?.remove(); chatsListener = nil
+        messagesListener?.remove(); messagesListener = nil
+        callsListener?.remove(); callsListener = nil
+        adminUsersListener?.remove(); adminUsersListener = nil
+        adminChatsListener?.remove(); adminChatsListener = nil
+        adminMessagesListener?.remove(); adminMessagesListener = nil
+    }
+
+    private var rootViewController: UIViewController? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }?
+            .rootViewController
+    }
+
+    func signInWithGoogle() async {
+        guard isFirebaseConfigured else {
+            errorMessage = "فایلی GoogleService-Info.plist بۆ iOS هێشتا زیاد نەکراوە."
+            return
+        }
+        guard let rootVC = rootViewController else {
+            errorMessage = "نەتوانرا پەنجەرەی چوونەژوورەوە بکرێتەوە."
+            return
+        }
+        guard let clientID = FirebaseApp.app()?.options.clientID, !clientID.isEmpty else {
+            errorMessage = "Client ID لە GoogleService-Info.plist نەدۆزرایەوە."
+            return
+        }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootVC)
+            guard let idToken = result.user.idToken?.tokenString else {
+                errorMessage = "تۆکنی Google بەدەست نەهات."
+                return
+            }
+            let accessToken = result.user.accessToken.tokenString
+            let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: accessToken)
+            _ = try await Auth.auth().signIn(with: credential)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func signOut() {
+        do {
+            GIDSignIn.sharedInstance.signOut()
+            try Auth.auth().signOut()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func deterministicInviteCode(uid: String) -> String {
+        let allowed = uid.uppercased().filter { $0.isLetter || $0.isNumber }
+        let suffix = String(allowed.prefix(6)).padding(toLength: 6, withPad: "X", startingAt: 0)
+        return "RC\(suffix)"
+    }
+
+    private func ensureUserRegistered(user: FirebaseAuth.User) async {
+        guard let db else { return }
+        let uid = user.uid
+        let email = String((user.email?.isEmpty == false ? user.email! : "\(uid)@gmail.com").prefix(120))
+        let displayName = String((user.displayName?.isEmpty == false ? user.displayName! : email.components(separatedBy: "@").first ?? "بەکارهێنەری ڕۆنا").prefix(80))
+        let photoUrl = user.photoURL?.absoluteString.prefix(500).description
+        let inviteCode = deterministicInviteCode(uid: uid)
+
+        let userRef = db.collection("users").document(uid)
+        do {
+            let snap = try await userRef.getDocument()
+            if !snap.exists {
+                var payload: [String: Any] = [
+                    "userId": uid,
+                    "displayName": displayName,
+                    "email": email,
+                    "inviteCode": inviteCode,
+                    "platform": ClientPlatform.IOS.rawValue,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photoUrl { payload["photoUrl"] = photoUrl }
+                try await userRef.setData(payload)
+            } else {
+                var update: [String: Any] = [
+                    "displayName": displayName,
+                    "email": email,
+                    "platform": ClientPlatform.IOS.rawValue,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photoUrl { update["photoUrl"] = photoUrl }
+                try await userRef.updateData(update)
+            }
+
+            let inviteRef = db.collection("invites").document(inviteCode)
+            let inviteSnap = try await inviteRef.getDocument()
+            if !inviteSnap.exists {
+                var invitePayload: [String: Any] = [
+                    "inviteCode": inviteCode,
+                    "ownerId": uid,
+                    "displayName": displayName,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photoUrl { invitePayload["photoUrl"] = photoUrl }
+                try await inviteRef.setData(invitePayload)
+            }
+
+            let selfChatId = "self_\(uid)"
+            let selfChatRef = db.collection("chats").document(selfChatId)
+            let selfSnap = try await selfChatRef.getDocument()
+            if !selfSnap.exists {
+                var selfPayload: [String: Any] = [
+                    "memberUids": [uid],
+                    "createdBy": uid,
+                    "title": "تێبینییەکانم و ڤیدیۆی 4K",
+                    "peerName": displayName,
+                    "lastMessageText": "ئەم شوێنە بۆ پاشەکەوتکردن و تاقیکردنەوەی ڤیدیۆی 4K و فایلەکانە",
+                    "lastMessageType": MessageType.TEXT.rawValue,
+                    "selfChat": true,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photoUrl { selfPayload["peerPhotoUrl"] = photoUrl }
+                try await selfChatRef.setData(selfPayload)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func startUserListeners(uid: String, isAdmin: Bool) {
+        guard let db else { return }
+
+        profileListener = db.collection("users").document(uid)
+            .addSnapshotListener { [weak self] snap, _ in
+                guard let snap else { return }
+                Task { @MainActor in
+                    self?.userProfile = UserProfile(document: snap)
+                }
+            }
+
+        chatsListener = db.collection("chats")
+            .whereField("memberUids", arrayContains: uid)
+            .addSnapshotListener { [weak self] snap, _ in
+                guard let docs = snap?.documents else { return }
+                let items = docs.compactMap { ChatThread(document: $0) }
+                    .sorted { $0.updatedAt > $1.updatedAt }
+                Task { @MainActor in
+                    self?.chats = items
+                }
+            }
+
+        callsListener = db.collection("calls")
+            .whereField("participantUids", arrayContains: uid)
+            .addSnapshotListener { [weak self] snap, _ in
+                guard let docs = snap?.documents else { return }
+                let items = docs.compactMap { CallSession(document: $0) }
+                    .sorted { $0.updatedAt > $1.updatedAt }
+                Task { @MainActor in
+                    self?.handleCallsUpdate(items, myUid: uid)
+                }
+            }
+
+        if isAdmin {
+            adminUsersListener = db.collection("users")
+                .addSnapshotListener { [weak self] snap, _ in
+                    guard let docs = snap?.documents else { return }
+                    let users = docs.compactMap { UserProfile(document: $0) }
+                        .sorted { $0.createdAt > $1.createdAt }
+                    Task { @MainActor in
+                        self?.adminUsers = users
+                    }
+                }
+
+            adminChatsListener = db.collection("chats")
+                .addSnapshotListener { [weak self] snap, _ in
+                    guard let docs = snap?.documents else { return }
+                    let threads = docs.compactMap { ChatThread(document: $0) }
+                        .sorted { $0.updatedAt > $1.updatedAt }
+                    Task { @MainActor in
+                        self?.adminChats = threads
+                    }
+                }
+        }
+    }
+
+    private func handleCallsUpdate(_ items: [CallSession], myUid: String) {
+        self.calls = items
+        let ringing = items.first { $0.status == .RINGING && ($0.calleeId == myUid || $0.callerId == myUid) }
+        self.activeCall = ringing
+
+        if let ringing {
+            if lastTriggeredCallId != ringing.id && flashOnSilent {
+                lastTriggeredCallId = ringing.id
+                torchController.startFlashing(pattern: flashPattern)
+                Task {
+                    await markCallFlashTriggered(callId: ringing.id)
+                }
+            }
+        } else {
+            lastTriggeredCallId = nil
+            torchController.stopFlashing()
+        }
+    }
+
+    func observeMessages(chatId: String) {
+        messagesListener?.remove()
+        messagesListener = nil
+        guard let db, let uid = currentUser?.uid else { return }
+
+        messagesListener = db.collection("chats").document(chatId).collection("messages")
+            .whereField("memberUids", arrayContains: uid)
+            .addSnapshotListener { [weak self] snap, _ in
+                guard let docs = snap?.documents else { return }
+                let list = docs.compactMap { ChatMessage(document: $0) }
+                    .sorted { $0.createdAt < $1.createdAt }
+                Task { @MainActor in
+                    self?.messages = list
+                }
+            }
+    }
+
+    func observeAdminChatMessages(chatId: String) {
+        adminMessagesListener?.remove()
+        adminMessagesListener = nil
+        guard isAdmin, let db else { return }
+
+        adminMessagesListener = db.collection("chats").document(chatId).collection("messages")
+            .addSnapshotListener { [weak self] snap, _ in
+                guard let docs = snap?.documents else { return }
+                let list = docs.compactMap { ChatMessage(document: $0) }
+                    .sorted { $0.createdAt < $1.createdAt }
+                Task { @MainActor in
+                    self?.adminMessages = list
+                }
+            }
+    }
+
+    func startChatByInviteCode(_ rawCode: String) async -> String? {
+        guard let db, let uid = currentUser?.uid else { return nil }
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard code.count >= 4 else {
+            errorMessage = "کۆدی هاوڕێ دروست نییە"
+            return nil
+        }
+
+        do {
+            let snap = try await db.collection("invites").document(code).getDocument()
+            guard let data = snap.data(), let peerUid = data["ownerId"] as? String else {
+                errorMessage = "هیچ بەکارهێنەرێک بەم کۆدە نەدۆزرایەوە"
+                return nil
+            }
+            let peerName = data["displayName"] as? String ?? "هاوڕێ"
+            let peerPhoto = data["photoUrl"] as? String
+            let isSelf = peerUid == uid
+            let members = isSelf ? [uid] : [uid, peerUid].sorted()
+            let chatId = isSelf ? "self_\(uid)" : "dm_\(members[0])_\(members[1])"
+
+            let chatRef = db.collection("chats").document(chatId)
+            let existing = try await chatRef.getDocument()
+            if !existing.exists {
+                var payload: [String: Any] = [
+                    "memberUids": members,
+                    "createdBy": uid,
+                    "title": isSelf ? "تێبینییەکانم و ڤیدیۆی 4K" : peerName,
+                    "peerName": peerName,
+                    "lastMessageText": "گفتوگۆی نوێ دەستی پێکرد",
+                    "lastMessageType": MessageType.TEXT.rawValue,
+                    "selfChat": isSelf,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let peerPhoto { payload["peerPhotoUrl"] = peerPhoto }
+                try await chatRef.setData(payload)
+            }
+            return chatId
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func sendTextMessage(chat: ChatThread, text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let db, let user = currentUser else { return }
+        let senderName = user.displayName ?? userProfile?.displayName ?? "من"
+
+        do {
+            let msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+            try await msgRef.setData([
+                "chatId": chat.id,
+                "senderId": user.uid,
+                "senderName": String(senderName.prefix(80)),
+                "memberUids": chat.memberUids,
+                "messageType": MessageType.TEXT.rawValue,
+                "text": String(trimmed.prefix(2000)),
+                "losslessOriginal": true,
+                "createdAt": FieldValue.serverTimestamp()
+            ])
+            try await db.collection("chats").document(chat.id).updateData([
+                "lastMessageText": String(trimmed.prefix(500)),
+                "lastMessageType": MessageType.TEXT.rawValue,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func sendAttachmentMessage(chat: ChatThread, attachment: LosslessAttachmentMeta) async {
+        guard let db, let user = currentUser else { return }
+        let senderName = user.displayName ?? userProfile?.displayName ?? "من"
+
+        do {
+            let msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+            var payload: [String: Any] = [
+                "chatId": chat.id,
+                "senderId": user.uid,
+                "senderName": String(senderName.prefix(80)),
+                "memberUids": chat.memberUids,
+                "messageType": attachment.messageType.rawValue,
+                "text": String(attachment.fileName.prefix(2000)),
+                "attachmentName": String(attachment.fileName.prefix(200)),
+                "attachmentMimeType": String(attachment.mimeType.prefix(120)),
+                "attachmentSizeBytes": attachment.sizeBytes,
+                "attachmentLocalPath": String(attachment.localFilePath.prefix(500)),
+                "losslessOriginal": true,
+                "createdAt": FieldValue.serverTimestamp()
+            ]
+            if let w = attachment.width { payload["attachmentWidth"] = w }
+            if let h = attachment.height { payload["attachmentHeight"] = h }
+            if let d = attachment.durationMs { payload["attachmentDurationMs"] = d }
+
+            try await msgRef.setData(payload)
+
+            let prefix: String
+            switch attachment.messageType {
+            case .VIDEO_4K: prefix = attachment.is4k ? "🎥 ڤیدیۆی 4K • " : "🎥 ڤیدیۆ • "
+            case .IMAGE: prefix = "🖼 وێنەی ڕەسەن • "
+            case .FILE: prefix = "📎 فایل • "
+            default: prefix = ""
+            }
+
+            try await db.collection("chats").document(chat.id).updateData([
+                "lastMessageText": String("\(prefix)\(attachment.fileName)".prefix(500)),
+                "lastMessageType": attachment.messageType.rawValue,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func startCall(calleeId: String, calleeName: String, callType: CallType) async {
+        guard let db, let user = currentUser else { return }
+        let callerName = user.displayName ?? userProfile?.displayName ?? "من"
+        let participants = calleeId == user.uid ? [user.uid] : [user.uid, calleeId]
+
+        do {
+            var payload: [String: Any] = [
+                "callerId": user.uid,
+                "callerName": String(callerName.prefix(80)),
+                "calleeId": calleeId,
+                "calleeName": String((calleeName.isEmpty ? "هاوڕێ" : calleeName).prefix(80)),
+                "participantUids": participants,
+                "callType": callType.rawValue,
+                "status": CallStatus.RINGING.rawValue,
+                "flashTriggered": false,
+                "createdAt": FieldValue.serverTimestamp(),
+                "updatedAt": FieldValue.serverTimestamp()
+            ]
+            if let photo = user.photoURL?.absoluteString {
+                payload["callerPhotoUrl"] = String(photo.prefix(500))
+            }
+            try await db.collection("calls").document().setData(payload)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateCallStatus(callId: String, status: CallStatus) async {
+        guard let db else { return }
+        torchController.stopFlashing()
+        do {
+            try await db.collection("calls").document(callId).updateData([
+                "status": status.rawValue,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func markCallFlashTriggered(callId: String) async {
+        guard let db else { return }
+        try? await db.collection("calls").document(callId).updateData([
+            "flashTriggered": true,
+            "updatedAt": FieldValue.serverTimestamp()
+        ])
+    }
+}

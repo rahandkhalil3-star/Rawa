@@ -1,0 +1,50 @@
+name: RonaChat
+options:
+  bundleIdPrefix: com.aistudio.ronachat
+  deploymentTarget:
+    iOS: "16.0"
+
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk.git
+    from: "11.0.0"
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS.git
+    from: "8.0.0"
+
+targets:
+  RonaChat:
+    type: application
+    platform: iOS
+    sources:
+      - path: RonaChat
+    info:
+      path: RonaChat/Info.plist
+      properties:
+        CFBundleDisplayName: RonaChat
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSCameraUsageDescription: "ڕۆناچات فلاشی کامێرا بەکاردەهێنێت بۆ ئاگادارکردنەوە لە کاتی پەیوەندیی هاتوو"
+        NSPhotoLibraryUsageDescription: "ڕۆناچات ڤیدیۆی 4K و وێنە بە کوالێتی ڕەسەن و بێ کەمکردنەوە دەنێرێت"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.ronachat.mvrqzt
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        OTHER_LDFLAGS: "$(inherited) -ObjC"
+        ENABLE_BITCODE: NO
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: GoogleSignIn
+        product: GoogleSignInSwift
