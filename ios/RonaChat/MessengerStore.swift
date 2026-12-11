@@ -122,6 +122,81 @@ final class MessengerStore: ObservableObject {
             .rootViewController
     }
 
+    private let appleSignInCoordinator = AppleSignInCoordinator()
+
+    var linkedProviderIds: Set<String> {
+        Set(currentUser?.providerData.map(\.providerID) ?? [])
+    }
+
+    private func upgradeFacebookPhotoURL(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.contains("graph.facebook.com"),
+           !trimmed.contains("type="),
+           !trimmed.contains("height=") {
+            let sep = trimmed.contains("?") ? "&" : "?"
+            return "\(trimmed)\(sep)type=large"
+        }
+        return trimmed
+    }
+
+    private func extractFacebookPhotoURL(result: AuthDataResult?, user: FirebaseAuth.User?) -> String? {
+        if let profile = result?.additionalUserInfo?.profile,
+           let picture = profile["picture"] as? [String: Any],
+           let data = picture["data"] as? [String: Any],
+           let url = data["url"] as? String,
+           !url.isEmpty {
+            return upgradeFacebookPhotoURL(url)
+        }
+        if let fbProvider = user?.providerData.first(where: { $0.providerID == "facebook.com" }),
+           let url = fbProvider.photoURL?.absoluteString,
+           !url.isEmpty {
+            return upgradeFacebookPhotoURL(url)
+        }
+        if let photo = user?.photoURL?.absoluteString,
+           photo.localizedCaseInsensitiveContains("facebook") {
+            return upgradeFacebookPhotoURL(photo)
+        }
+        return nil
+    }
+
+    private func getOAuthCredential(providerID: String, scopes: [String]) async throws -> AuthCredential {
+        let provider = OAuthProvider(providerID: providerID)
+        provider.scopes = scopes
+        return try await withCheckedThrowingContinuation { continuation in
+            provider.getCredentialWith(nil) { credential, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let credential {
+                    continuation.resume(returning: credential)
+                } else {
+                    continuation.resume(throwing: NSError(
+                        domain: "GoodTellAuth",
+                        code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "نەتوانرا باوەڕپێکراوی چوونەژوورەوە وەربگیرێت"]
+                    ))
+                }
+            }
+        }
+    }
+
+    private func obtainAppleCredential() async throws -> AuthCredential {
+        do {
+            let payload = try await appleSignInCoordinator.startSignIn()
+            return OAuthProvider.appleCredential(
+                withIDToken: payload.idToken,
+                rawNonce: payload.rawNonce,
+                fullName: payload.fullName
+            )
+        } catch AppleSignInError.canceled {
+            throw AppleSignInError.canceled
+        } catch {
+            // Fallback to Firebase Apple web OAuth when running an unsigned IPA or without native entitlement
+            return try await getOAuthCredential(providerID: "apple.com", scopes: ["email", "name"])
+        }
+    }
+
     func signInWithGoogle() async {
         guard isFirebaseConfigured else {
             errorMessage = "فایلی GoogleService-Info.plist بۆ iOS هێشتا زیاد نەکراوە."
@@ -149,8 +224,155 @@ final class MessengerStore: ObservableObject {
             let accessToken = result.user.accessToken.tokenString
             let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: accessToken)
             _ = try await Auth.auth().signIn(with: credential)
+            errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func signInWithFacebook() async {
+        guard isFirebaseConfigured else {
+            errorMessage = "فایلی GoogleService-Info.plist بۆ iOS هێشتا زیاد نەکراوە."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let credential = try await getOAuthCredential(
+                providerID: "facebook.com",
+                scopes: ["public_profile", "email"]
+            )
+            let result = try await Auth.auth().signIn(with: credential)
+            if let fbPhoto = extractFacebookPhotoURL(result: result, user: result.user) {
+                await applyProfilePhoto(fbPhoto, to: result.user)
+            }
+            errorMessage = nil
+        } catch {
+            if !error.localizedDescription.localizedCaseInsensitiveContains("cancel") {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func signInWithApple() async {
+        guard isFirebaseConfigured else {
+            errorMessage = "فایلی GoogleService-Info.plist بۆ iOS هێشتا زیاد نەکراوە."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let credential = try await obtainAppleCredential()
+            _ = try await Auth.auth().signIn(with: credential)
+            errorMessage = nil
+        } catch AppleSignInError.canceled {
+            // User canceled cleanly
+        } catch {
+            if !error.localizedDescription.localizedCaseInsensitiveContains("cancel") {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func linkFacebookAccount() async {
+        guard let user = Auth.auth().currentUser else { return }
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            if linkedProviderIds.contains("facebook.com"),
+               let existingPhoto = extractFacebookPhotoURL(result: nil, user: user) {
+                await applyProfilePhoto(existingPhoto, to: user)
+                statusBanner = "ڕەسمی فەیسبووک خرایە سەر پڕۆفایلەکەت ✓"
+                return
+            }
+
+            let credential = try await getOAuthCredential(
+                providerID: "facebook.com",
+                scopes: ["public_profile", "email"]
+            )
+            let result = try await user.link(with: credential)
+            self.currentUser = result.user
+            if let fbPhoto = extractFacebookPhotoURL(result: result, user: result.user) {
+                await applyProfilePhoto(fbPhoto, to: result.user)
+                statusBanner = "فەیسبووک بەسترایەوە و ڕەسمی پڕۆفایلەکەت دانرا ✓"
+            } else {
+                statusBanner = "هەژماری فەیسبووک بەسترایەوە ✓"
+            }
+        } catch {
+            if !error.localizedDescription.localizedCaseInsensitiveContains("cancel") {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func linkAppleAccount() async {
+        guard let user = Auth.auth().currentUser else { return }
+        if linkedProviderIds.contains("apple.com") {
+            statusBanner = "ئەپڵ ئایدی پێشتر بەستراوەتەوە ✓"
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let credential = try await obtainAppleCredential()
+            let result = try await user.link(with: credential)
+            self.currentUser = result.user
+            statusBanner = "ئەپڵ ئایدی بە سەرکەوتوویی بەسترایەوە ✓"
+        } catch AppleSignInError.canceled {
+            // User canceled cleanly
+        } catch {
+            if !error.localizedDescription.localizedCaseInsensitiveContains("cancel") {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func applyProfilePhoto(_ photoUrl: String, to user: FirebaseAuth.User) async {
+        let trimmed = String(photoUrl.prefix(500))
+        if let url = URL(string: trimmed), user.photoURL?.absoluteString != trimmed {
+            let changeReq = user.createProfileChangeRequest()
+            changeReq.photoURL = url
+            try? await changeReq.commitChanges()
+        }
+        guard let db else { return }
+        let uid = user.uid
+        let inviteCode = deterministicInviteCode(uid: uid)
+        let userRef = db.collection("users").document(uid)
+        if let snap = try? await userRef.getDocument(), snap.exists {
+            try? await userRef.updateData([
+                "photoUrl": trimmed,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+            if let phone = snap.data()?["phoneNumber"] as? String {
+                let phoneKey = phone.filter(\.isNumber)
+                if phoneKey.count >= 6 && phoneKey.count <= 18 {
+                    let phoneRef = db.collection("phone_directory").document(phoneKey)
+                    if let phoneSnap = try? await phoneRef.getDocument(), phoneSnap.exists {
+                        try? await phoneRef.updateData([
+                            "photoUrl": trimmed,
+                            "updatedAt": FieldValue.serverTimestamp()
+                        ])
+                    }
+                }
+            }
+        }
+        let inviteRef = db.collection("invites").document(inviteCode)
+        if let invSnap = try? await inviteRef.getDocument(), invSnap.exists {
+            try? await inviteRef.updateData([
+                "photoUrl": trimmed,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+        }
+        let selfChatRef = db.collection("chats").document("self_\(uid)")
+        if let selfSnap = try? await selfChatRef.getDocument(), selfSnap.exists {
+            try? await selfChatRef.updateData([
+                "peerPhotoUrl": trimmed,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
         }
     }
 
@@ -172,9 +394,10 @@ final class MessengerStore: ObservableObject {
     private func ensureUserRegistered(user: FirebaseAuth.User) async {
         guard let db else { return }
         let uid = user.uid
-        let email = String((user.email?.isEmpty == false ? user.email! : "\(uid)@gmail.com").prefix(120))
-        let displayName = String((user.displayName?.isEmpty == false ? user.displayName! : email.components(separatedBy: "@").first ?? "بەکارهێنەری ڕۆنا").prefix(80))
-        let photoUrl = user.photoURL?.absoluteString.prefix(500).description
+        let email = String((user.email?.isEmpty == false ? user.email! : "\(uid)@goodtell.app").prefix(120))
+        let displayName = String((user.displayName?.isEmpty == false ? user.displayName! : email.components(separatedBy: "@").first ?? "بەکارهێنەری Good Tell").prefix(80))
+        let fbPhoto = extractFacebookPhotoURL(result: nil, user: user)
+        let photoUrl = (fbPhoto ?? user.photoURL?.absoluteString).map { String($0.prefix(500)) }
         let inviteCode = deterministicInviteCode(uid: uid)
 
         let userRef = db.collection("users").document(uid)
@@ -215,6 +438,12 @@ final class MessengerStore: ObservableObject {
                 ]
                 if let photoUrl { invitePayload["photoUrl"] = photoUrl }
                 try await inviteRef.setData(invitePayload)
+            } else if let photoUrl {
+                try? await inviteRef.updateData([
+                    "displayName": displayName,
+                    "photoUrl": photoUrl,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ])
             }
 
             let selfChatId = "self_\(uid)"

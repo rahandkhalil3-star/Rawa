@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RonaChat"
+rootProject.name = "Good Tell"
 
 include(":app")

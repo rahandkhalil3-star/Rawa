@@ -329,6 +329,26 @@ class MessengerViewModel(
         _statusMessage.value = null
     }
 
+    fun postStatusMessage(message: String) {
+        _statusMessage.value = message
+    }
+
+    fun syncConnectedFacebookPhoto(photoUrl: String?) {
+        viewModelScope.launch {
+            chatRepository.syncProfilePhoto(photoUrl)
+                .onSuccess { updated ->
+                    _statusMessage.value = if (!updated.isNullOrBlank()) {
+                        "فەیسبووک بەسترایەوە و ڕەسمی پڕۆفایلەکەت بە سەرکەوتوویی دانرا"
+                    } else {
+                        "هەژماری فەیسبووک بەسترایەوە"
+                    }
+                }
+                .onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "هەڵە لە نوێکردنەوەی ڕەسمی فەیسبووک"
+                }
+        }
+    }
+
     fun addFriendByCode(code: String, onChatReady: (String) -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true

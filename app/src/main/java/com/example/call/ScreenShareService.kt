@@ -190,7 +190,7 @@ class ScreenShareService : Service() {
     private fun buildNotification(quality: CallQualityPreset): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("RonaChat • سکرین شەیر")
+            .setContentTitle("Good Tell • سکرین شەیر")
             .setContentText("هاوبەشکردنی شاشە بە کوالێتی ${quality.shortBadge} چالاکە")
             .setOngoing(true)
             .build()

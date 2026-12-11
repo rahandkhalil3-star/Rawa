@@ -100,7 +100,7 @@ enum RingtonePreset: String, CaseIterable, Identifiable {
 
     var labelKu: String {
         switch self {
-        case .RONA_MELODY: return "ئاوازی ڕۆناچات (مێلۆدی)"
+        case .RONA_MELODY: return "ئاوازی Good Tell (مێلۆدی)"
         case .CRYSTAL_CHIME: return "زەنگی کریستاڵی"
         case .CLASSIC_BELL: return "زەنگی تەلەفۆنی کلاسیک"
         case .SYSTEM_DEFAULT: return "زەنگی سەرەکی مۆبایل"

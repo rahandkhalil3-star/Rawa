@@ -14,6 +14,8 @@ val VioletBubble = Color(0xFF6366F1)
 val EmeraldOnline = Color(0xFF10B981)
 val AmberFlash = Color(0xFFF59E0B)
 val CrimsonDecline = Color(0xFFEF4444)
+val FacebookBlue = Color(0xFF1877F2)
+val AppleDark = Color(0xFF111827)
 
 // Light Surfaces
 val LightBackground = Color(0xFFF4F7FC)

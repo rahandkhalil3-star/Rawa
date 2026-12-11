@@ -21,15 +21,15 @@ targets:
     info:
       path: RonaChat/Info.plist
       properties:
-        CFBundleDisplayName: RonaChat
+        CFBundleDisplayName: Good Tell
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         UILaunchScreen:
           UIColorName: ""
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSCameraUsageDescription: "ڕۆناچات فلاشی کامێرا بەکاردەهێنێت بۆ ئاگادارکردنەوە لە کاتی پەیوەندیی هاتوو"
-        NSPhotoLibraryUsageDescription: "ڕۆناچات ڤیدیۆی 4K و وێنە بە کوالێتی ڕەسەن و بێ کەمکردنەوە دەنێرێت"
+        NSCameraUsageDescription: "Good Tell فلاشی کامێرا بەکاردەهێنێت بۆ ئاگادارکردنەوە لە کاتی پەیوەندیی هاتوو"
+        NSPhotoLibraryUsageDescription: "Good Tell ڤیدیۆی 4K و وێنە بە کوالێتی ڕەسەن و بێ کەمکردنەوە دەنێرێت"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.ronachat.mvrqzt

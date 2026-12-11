@@ -1,13 +1,17 @@
-name: Build RonaChat iPhone IPA
+name: Build Good Tell iPhone IPA
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: macos-14
 
     steps:
       - name: Checkout repository
@@ -30,7 +34,13 @@ jobs:
           fi
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: |
@@ -56,6 +66,10 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath ios/.derivedData \
             -jobs "$(sysctl -n hw.ncpu)" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_TESTABILITY=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" 2>&1 | tee ios-build.log
@@ -74,12 +88,12 @@ jobs:
           APP_PATH=$(find ios/.derivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
           echo "Packaging $APP_PATH"
           cp -R "$APP_PATH" Payload/
-          zip -r RonaChat-iOS-Unsigned.ipa Payload
+          zip -r GoodTell-iOS-Unsigned.ipa Payload
           rm -rf Payload
 
-      - name: Upload RonaChat iPhone IPA
+      - name: Upload Good Tell iPhone IPA
         uses: actions/upload-artifact@v4
         with:
-          name: RonaChat-iPhone-IPA
-          path: RonaChat-iOS-Unsigned.ipa
+          name: GoodTell-iPhone-IPA
+          path: GoodTell-iOS-Unsigned.ipa
           if-no-files-found: error

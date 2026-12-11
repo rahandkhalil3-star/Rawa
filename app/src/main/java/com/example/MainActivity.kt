@@ -5,9 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,6 +53,7 @@ import com.example.ui.screens.IncomingCallOverlay
 import com.example.ui.theme.RonaChatTheme
 import com.example.ui.viewmodel.MessengerViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -61,20 +72,53 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppContent(auth: FirebaseAuth = Firebase.auth) {
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
-    DisposableEffect(auth) {
+fun AppContent(auth: FirebaseAuth? = null) {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) {
+        auth != null || FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+    }
+    if (!firebaseReady) {
+        RonaChatTheme(darkTheme = isSystemInDarkTheme()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "ڕێکخستنی Firebase تەواو نییە",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "فایلی google-services.json لەم بڵاوکراوەیەدا نییە. تکایە لە GitHub فایلی app/google-services.json دابنێ.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val resolvedAuth = remember(auth) { auth ?: Firebase.auth }
+    var currentUser by remember { mutableStateOf(resolvedAuth.currentUser) }
+    DisposableEffect(resolvedAuth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             currentUser = firebaseAuth.currentUser
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+        resolvedAuth.addAuthStateListener(listener)
+        onDispose { resolvedAuth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null) {
         RonaChatTheme(darkTheme = isSystemInDarkTheme()) {
-            AuthScreen(onAuthSuccess = { currentUser = auth.currentUser })
+            AuthScreen(onAuthSuccess = { currentUser = resolvedAuth.currentUser })
         }
     } else {
         val uid = user.uid
@@ -189,6 +233,8 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                         onTogglePreviewRingtone = viewModel::togglePreviewRingtone,
                         onSetAudioPriorityLowData = viewModel::setAudioPriorityLowData,
                         onSetDarkTheme = viewModel::setDarkThemeEnabled,
+                        onSyncFacebookPhoto = viewModel::syncConnectedFacebookPhoto,
+                        onShowAuthStatus = viewModel::postStatusMessage,
                         onClearStatusMessage = viewModel::clearStatusMessage
                     )
                 }

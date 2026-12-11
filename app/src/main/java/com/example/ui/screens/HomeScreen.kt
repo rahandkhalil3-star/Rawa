@@ -99,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.auth.linkOAuthProvider
 import com.example.auth.signOutUser
 import com.example.model.AppPreferences
 import com.example.model.CallQualityPreset
@@ -116,12 +117,16 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.AmberFlash
+import com.example.ui.theme.AppleDark
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CrimsonDecline
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldOnline
+import com.example.ui.theme.FacebookBlue
 import com.example.util.CountryDialOption
 import com.example.util.CountryPhoneHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -170,6 +175,8 @@ fun HomeScreen(
     onTogglePreviewRingtone: (RingtonePreset) -> Unit = {},
     onSetAudioPriorityLowData: (Boolean) -> Unit = {},
     onSetDarkTheme: (Boolean) -> Unit,
+    onSyncFacebookPhoto: (String?) -> Unit = {},
+    onShowAuthStatus: (String) -> Unit = {},
     onClearStatusMessage: () -> Unit
 ) {
     val context = LocalContext.current
@@ -210,7 +217,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             UserAvatar(
-                                name = userProfile?.displayName ?: "RonaChat",
+                                name = userProfile?.displayName ?: "Good Tell",
                                 photoUrl = userProfile?.photoUrl,
                                 size = 36.dp,
                                 showOnlineBadge = true
@@ -389,9 +396,11 @@ fun HomeScreen(
                             onSetAudioPriorityLowData = onSetAudioPriorityLowData,
                             onSetDarkTheme = onSetDarkTheme,
                             onRegisterPhoneNumber = onRegisterPhoneNumber,
+                            onSyncFacebookPhoto = onSyncFacebookPhoto,
+                            onShowAuthStatus = onShowAuthStatus,
                             onCopyCode = { code ->
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("RonaChat Code", code))
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Good Tell Code", code))
                             },
                             onSignOut = {
                                 signOutUser(credentialManager, scope)
@@ -650,7 +659,7 @@ private fun ChatsTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "$searchedPhoneE164 لە ڕۆناچاتدا نەدۆزرایەوە",
+                            text = "$searchedPhoneE164 لە Good Tell نەدۆزرایەوە",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
@@ -660,7 +669,7 @@ private fun ChatsTabContent(
                                 CountryPhoneHelper.openWhatsAppWithCode(
                                     context = context,
                                     e164Phone = searchedPhoneE164,
-                                    message = "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: $myCode"
+                                    message = "سڵاو! لە Good Tell بەم کۆدە نامەم بۆ بنێرە: $myCode"
                                 )
                             }
                         ) {
@@ -1144,10 +1153,18 @@ private fun SettingsTabContent(
     onSetAudioPriorityLowData: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
     onRegisterPhoneNumber: (String, String, Boolean) -> Unit,
+    onSyncFacebookPhoto: (String?) -> Unit,
+    onShowAuthStatus: (String) -> Unit,
     onCopyCode: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var linkedProviders by remember(userProfile?.userId) {
+        mutableStateOf(
+            Firebase.auth.currentUser?.providerData?.map { it.providerId }?.toSet() ?: emptySet()
+        )
+    }
     var copiedFeedback by remember { mutableStateOf(false) }
     var selectedCountry by remember { mutableStateOf(CountryPhoneHelper.popularAndAllCountries.first()) }
     var showCountryPicker by remember { mutableStateOf(false) }
@@ -1181,7 +1198,7 @@ private fun SettingsTabContent(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     UserAvatar(
-                        name = userProfile?.displayName ?: "RonaChat",
+                        name = userProfile?.displayName ?: "Good Tell",
                         photoUrl = userProfile?.photoUrl,
                         size = 64.dp,
                         showOnlineBadge = true
@@ -1250,7 +1267,7 @@ private fun SettingsTabContent(
                                     CountryPhoneHelper.openWhatsAppWithCode(
                                         context = context,
                                         e164Phone = null,
-                                        message = "سڵاو! لە ڕۆناچات بەم کۆدە یان ژمارە تەلەفونەم نامەم بۆ بنێرە:\nکۆد: $code"
+                                        message = "سڵاو! لە Good Tell بەم کۆدە یان ژمارە تەلەفونەم نامەم بۆ بنێرە:\nکۆد: $code"
                                     )
                                 }
                             ) {
@@ -1258,6 +1275,103 @@ private fun SettingsTabContent(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Connected Social Accounts (Facebook with auto profile picture + Apple ID)
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "بەستنەوەی هەژمارەکان (فەیسبووک و ئەپڵ ئایدی)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "بە بەستنەوەی فەیسبووک یەکسەر ڕەسمی فەیسبووک دەخرێتە سەر پڕۆفایلەکەت.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val fbConnected = "facebook.com" in linkedProviders
+                val appleConnected = "apple.com" in linkedProviders
+
+                Button(
+                    onClick = {
+                        linkOAuthProvider(
+                            context = context,
+                            providerId = "facebook.com",
+                            scopes = listOf("public_profile", "email"),
+                            scope = scope,
+                            onSuccess = { fbPhoto ->
+                                linkedProviders = Firebase.auth.currentUser?.providerData?.map { it.providerId }?.toSet()
+                                    ?: (linkedProviders + "facebook.com")
+                                onSyncFacebookPhoto(fbPhoto)
+                            },
+                            onError = onShowAuthStatus
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FacebookBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("link_facebook_button")
+                ) {
+                    Text(
+                        if (fbConnected) {
+                            "فەیسبووک بەستراوەتەوە ✓ • نوێکردنەوەی ڕەسم"
+                        } else {
+                            "دانان لەسەر فەیسبووک و هێنانی ڕەسم"
+                        }
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (appleConnected) {
+                            onShowAuthStatus("ئەپڵ ئایدی پێشتر بەستراوەتەوە ✓")
+                        } else {
+                            linkOAuthProvider(
+                                context = context,
+                                providerId = "apple.com",
+                                scopes = listOf("email", "name"),
+                                scope = scope,
+                                onSuccess = {
+                                    linkedProviders = Firebase.auth.currentUser?.providerData?.map { it.providerId }?.toSet()
+                                        ?: (linkedProviders + "apple.com")
+                                    onShowAuthStatus("ئەپڵ ئایدی بە سەرکەوتوویی بەسترایەوە ✓")
+                                },
+                                onError = onShowAuthStatus
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AppleDark,
+                        contentColor = Color.White
+                    ),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("link_apple_button")
+                ) {
+                    Text(
+                        if (appleConnected) {
+                            "ئەپڵ ئایدی بەستراوەتەوە ✓"
+                        } else {
+                            "دانان لەسەر ئەپڵ ئایدی"
+                        }
+                    )
                 }
             }
         }
@@ -1316,7 +1430,7 @@ private fun SettingsTabContent(
                             otpInput = ""
                             otpError = null
                             val invite = userProfile?.inviteCode ?: ""
-                            val msg = "کۆدی دڵنیاکردنەوەی ڕۆناچات (RonaChat): $code6\nژمارە: ${parsedPhone.first}\nکۆدی هاوڕێ: $invite"
+                            val msg = "کۆدی دڵنیاکردنەوەی Good Tell: $code6\nژمارە: ${parsedPhone.first}\nکۆدی هاوڕێ: $invite"
                             CountryPhoneHelper.openWhatsAppWithCode(context, parsedPhone.first, msg)
                         }
                     },
@@ -1753,12 +1867,12 @@ private fun AddFriendByCodeDialog(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "ئەم ژمارەیە هێشتا لە ڕۆناچات تۆمار نەکراوە. کۆدەکەی بۆ بنێرە لە واتسئاپەوە:",
+                                    text = "ئەم ژمارەیە هێشتا لە Good Tell تۆمار نەکراوە. کۆدەکەی بۆ بنێرە لە واتسئاپەوە:",
                                     style = MaterialTheme.typography.labelSmall
                                 )
                                 Button(
                                     onClick = {
-                                        val inviteMsg = "سڵاو! من $myDisplayName ـم لە ڕۆناچات (RonaChat). بەم کۆدە نامەم بۆ بنێرە: $myInviteCode"
+                                        val inviteMsg = "سڵاو! من $myDisplayName ـم لە Good Tell. بەم کۆدە نامەم بۆ بنێرە: $myInviteCode"
                                         CountryPhoneHelper.openWhatsAppWithCode(
                                             context = context,
                                             e164Phone = missingPhoneForWhatsApp,
@@ -1780,7 +1894,7 @@ private fun AddFriendByCodeDialog(
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it.uppercase() },
-                        label = { Text("کۆدی ڕۆنا چات (نموونە: RCAB12)") },
+                        label = { Text("کۆدی Good Tell (نموونە: RCAB12)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1791,7 +1905,7 @@ private fun AddFriendByCodeDialog(
                             CountryPhoneHelper.openWhatsAppWithCode(
                                 context = context,
                                 e164Phone = null,
-                                message = "سڵاو! لە ڕۆناچات بەم کۆدە زیادم بکە: $myInviteCode"
+                                message = "سڵاو! لە Good Tell بەم کۆدە زیادم بکە: $myInviteCode"
                             )
                         }
                     ) {

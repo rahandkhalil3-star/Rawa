@@ -208,7 +208,7 @@ fun IncomingCallOverlay(
                     text = if (isRinging) {
                         "دۆخی مۆبایل: ${ringerState.labelKu}"
                     } else {
-                        "پەیوەندیکردن بەردەوامە • ڕۆنا چات"
+                        "پەیوەندیکردن بەردەوامە • Good Tell"
                     },
                     color = Color.White.copy(alpha = 0.78f),
                     style = MaterialTheme.typography.bodyMedium

@@ -77,7 +77,7 @@ enum class DeviceRingerState(val labelKu: String) {
 }
 
 enum class RingtonePreset(val labelKu: String) {
-    RONA_MELODY("ئاوازی ڕۆناچات (مێلۆدی)"),
+    RONA_MELODY("ئاوازی Good Tell (مێلۆدی)"),
     CRYSTAL_CHIME("زەنگی کریستاڵی"),
     CLASSIC_BELL("زەنگی تەلەفۆنی کلاسیک"),
     SYSTEM_DEFAULT("زەنگی سەرەکی مۆبایل");

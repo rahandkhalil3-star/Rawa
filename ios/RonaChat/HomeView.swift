@@ -97,7 +97,7 @@ struct HomeView: View {
                                 }
                             } else {
                                 HStack {
-                                    Text("\(searched) لە ڕۆناچاتدا نەدۆزرایەوە")
+                                    Text("\(searched) لە Good Tell نەدۆزرایەوە")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                     Spacer()
@@ -105,7 +105,7 @@ struct HomeView: View {
                                         let myCode = store.userProfile?.inviteCode ?? ""
                                         CountryPhoneHelper.openWhatsApp(
                                             e164Phone: searched,
-                                            message: "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
+                                            message: "سڵاو! لە Good Tell بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
                                         )
                                     }
                                     .buttonStyle(.bordered)
@@ -162,7 +162,7 @@ struct HomeView: View {
                         isSearchingPhone = false
                     }
                 }
-                .navigationTitle("ڕۆناچات")
+                .navigationTitle("Good Tell")
                 .navigationDestination(for: ChatThread.self) { chat in
                     ChatDetailView(chat: chat)
                 }
@@ -188,7 +188,7 @@ struct HomeView: View {
                             Label("فلاشی سامت لە کاتی پەیوەندیی هاتوودا", systemImage: "flashlight.on.fill")
                                 .font(.headline)
                                 .foregroundStyle(.orange)
-                            Text("کاتێک پەیوەندی لە ڕۆناچاتەوە دێت، فلاشی پشتەوەی ئایفۆن بە شێوەی خۆکار دەدرەوشێتەوە.")
+                            Text("کاتێک پەیوەندی لە Good Tell ـەوە دێت، فلاشی پشتەوەی ئایفۆن بە شێوەی خۆکار دەدرەوشێتەوە.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -243,15 +243,27 @@ struct HomeView: View {
                 Form {
                     if let profile = store.userProfile {
                         Section("هەژمارەکەم") {
-                            HStack {
-                                Text("ناو")
-                                Spacer()
-                                Text(profile.displayName).foregroundStyle(.secondary)
-                            }
-                            HStack {
-                                Text("ئیمەیڵ")
-                                Spacer()
-                                Text(profile.email).foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                AsyncImage(url: URL(string: profile.photoUrl ?? "")) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Circle()
+                                            .fill(Color.blue.opacity(0.18))
+                                            .overlay(
+                                                Text(String(profile.displayName.prefix(1)).uppercased())
+                                                    .font(.headline.bold())
+                                                    .foregroundStyle(.blue)
+                                            )
+                                    }
+                                }
+                                .frame(width: 48, height: 48)
+                                .clipShape(Circle())
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.displayName).font(.headline)
+                                    Text(profile.email).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                             HStack {
                                 Text("کۆدی بانگهێشت")
@@ -265,6 +277,32 @@ struct HomeView: View {
                                     Text("\(phone) ✓").foregroundStyle(.green)
                                 }
                             }
+                        }
+                    }
+
+                    Section("بەستنەوەی هەژمارەکان (فەیسبووک و ئەپڵ ئایدی)") {
+                        Button {
+                            Task { await store.linkFacebookAccount() }
+                        } label: {
+                            Label(
+                                store.linkedProviderIds.contains("facebook.com")
+                                    ? "فەیسبووک بەستراوەتەوە ✓ • نوێکردنەوەی ڕەسم"
+                                    : "دانان لەسەر فەیسبووک و هێنانی ڕەسم",
+                                systemImage: "f.cursive.circle.fill"
+                            )
+                            .foregroundStyle(.blue)
+                        }
+
+                        Button {
+                            Task { await store.linkAppleAccount() }
+                        } label: {
+                            Label(
+                                store.linkedProviderIds.contains("apple.com")
+                                    ? "ئەپڵ ئایدی بەستراوەتەوە ✓"
+                                    : "دانان لەسەر ئەپڵ ئایدی",
+                                systemImage: "apple.logo"
+                            )
+                            .foregroundStyle(.primary)
                         }
                     }
 
@@ -285,7 +323,7 @@ struct HomeView: View {
                                 let invite = store.userProfile?.inviteCode ?? ""
                                 CountryPhoneHelper.openWhatsApp(
                                     e164Phone: parsed.e164,
-                                    message: "کۆدی دڵنیاکردنەوەی ڕۆناچات: \(otp)\nژمارە: \(parsed.e164)\nکۆدی هاوڕێ: \(invite)"
+                                    message: "کۆدی دڵنیاکردنەوەی Good Tell: \(otp)\nژمارە: \(parsed.e164)\nکۆدی هاوڕێ: \(invite)"
                                 )
                             }
 
@@ -383,12 +421,12 @@ struct HomeView: View {
                         }
 
                         if let missing = missingFriendPhone {
-                            Section("ئەم ژمارەیە هێشتا لە ڕۆناچاتدا نییە") {
+                            Section("ئەم ژمارەیە هێشتا لە Good Tell نییە") {
                                 Button("ناردنی کۆد لە واتسئاپەوە") {
                                     let myCode = store.userProfile?.inviteCode ?? ""
                                     CountryPhoneHelper.openWhatsApp(
                                         e164Phone: missing,
-                                        message: "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
+                                        message: "سڵاو! لە Good Tell بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
                                     )
                                 }
                             }
@@ -406,7 +444,7 @@ struct HomeView: View {
                             Button("ناردنی کۆدەکەم بۆ واتسئاپ") {
                                 CountryPhoneHelper.openWhatsApp(
                                     e164Phone: nil,
-                                    message: "سڵاو! لە ڕۆناچات بەم کۆدە زیادم بکە: \(code)"
+                                    message: "سڵاو! لە Good Tell بەم کۆدە زیادم بکە: \(code)"
                                 )
                             }
                         }

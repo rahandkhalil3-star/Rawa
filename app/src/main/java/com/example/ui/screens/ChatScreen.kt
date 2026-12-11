@@ -197,7 +197,7 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (chat.selfChat) "فایلی ڕەسەن و 4K" else "سەرهێڵە • ڕۆنا چات",
+                                text = if (chat.selfChat) "فایلی ڕەسەن و 4K" else "سەرهێڵە • Good Tell",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldOnline
                             )

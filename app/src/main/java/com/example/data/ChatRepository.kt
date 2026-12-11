@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.auth.extractFacebookPhotoUrl
 import com.example.media.MediaAttachmentMetadata
 import com.example.model.ADMIN_EMAIL
 import com.example.model.CallSession
@@ -88,9 +89,10 @@ class ChatRepository(
             currentPath = "users/$uid"
             val displayName = (user.displayName?.takeIf { it.isNotBlank() }
                 ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                ?: "بەکارهێنەری ڕۆنا").take(80)
-            val email = (user.email?.takeIf { it.isNotBlank() } ?: "$uid@gmail.com").take(120)
-            val photoUrl = user.photoUrl?.toString()?.take(500)
+                ?: "بەکارهێنەری Good Tell").take(80)
+            val email = (user.email?.takeIf { it.isNotBlank() } ?: "$uid@goodtell.app").take(120)
+            val facebookPhoto = extractFacebookPhotoUrl(null, user)
+            val photoUrl = (facebookPhoto ?: user.photoUrl?.toString())?.take(500)
             val inviteCode = generateDeterministicInviteCode(uid)
 
             val userRef = db.collection("users").document(uid)
@@ -176,6 +178,74 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncProfilePhoto(explicitPhotoUrl: String? = null): Result<String?> {
+        var currentPath = "users/unknown"
+        return try {
+            val user = auth.currentUser ?: error("User must be signed in.")
+            val uid = user.uid
+            val resolvedPhoto = (explicitPhotoUrl?.takeIf { it.isNotBlank() }
+                ?: extractFacebookPhotoUrl(null, user)
+                ?: user.photoUrl?.toString())?.take(500)
+                ?: return Result.success(null)
+
+            val inviteCode = generateDeterministicInviteCode(uid)
+            currentPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            if (userSnap.exists()) {
+                userRef.update(
+                    mapOf(
+                        "photoUrl" to resolvedPhoto,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            currentPath = "invites/$inviteCode"
+            val inviteRef = db.collection("invites").document(inviteCode)
+            if (inviteRef.get().await().exists()) {
+                inviteRef.update(
+                    mapOf(
+                        "photoUrl" to resolvedPhoto,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val registeredPhone = userSnap.getString("phoneNumber")
+            val phoneKey = registeredPhone?.filter(Char::isDigit)
+            if (!phoneKey.isNullOrBlank() && phoneKey.length in 6..18) {
+                currentPath = "phone_directory/$phoneKey"
+                val phoneRef = db.collection("phone_directory").document(phoneKey)
+                if (phoneRef.get().await().exists()) {
+                    phoneRef.update(
+                        mapOf(
+                            "photoUrl" to resolvedPhoto,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            val selfChatRef = db.collection("chats").document("self_$uid")
+            if (selfChatRef.get().await().exists()) {
+                selfChatRef.update(
+                    mapOf(
+                        "peerPhotoUrl" to resolvedPhoto,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(resolvedPhoto)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, currentPath)
             Result.failure(e)
         }
     }
@@ -726,5 +796,5 @@ class ChatRepository(
 }
 
 class PhoneNotRegisteredException(val e164Phone: String) :
-    IllegalStateException("ئەم ژمارەیە هێشتا لە ڕۆناچاتدا تۆمار نەکراوە: $e164Phone")
+    IllegalStateException("ئەم ژمارەیە هێشتا لە Good Tell تۆمار نەکراوە: $e164Phone")
 

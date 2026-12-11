@@ -1,7 +1,9 @@
 <resources>
-    <string name="app_name">RonaChat</string>
+    <string name="app_name">Good Tell</string>
     <string name="sign_in_with_google">چوونەژوورەوە بە گووگڵ / جیمەیڵ</string>
-    <string name="welcome_title">ڕۆنا چات — پەیوەندی و نامەی خێرا</string>
+    <string name="sign_in_with_facebook">چوونەژوورەوە بە فەیسبووک</string>
+    <string name="sign_in_with_apple">چوونەژوورەوە بە ئەپڵ ئایدی</string>
+    <string name="welcome_title">Good Tell — پەیوەندی و نامەی خێرا</string>
     <string name="welcome_subtitle">چوونەژوورەوە بە جیمەیڵ، ئاگادارکردنەوەی فلاش لە دۆخی سامتدا، و ناردنی ڤیدیۆی 4K بە کوالێتی ڕەسەن.</string>
     <string name="tab_chats">گفتوگۆکان</string>
     <string name="tab_calls">پەیوەندییەکان</string>
