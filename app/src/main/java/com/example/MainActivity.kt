@@ -30,8 +30,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.ChatRepository
 import com.example.data.PreferencesRepository
+import com.example.hardware.CallRingtonePlayer
+import com.example.hardware.NetworkQualityMonitor
 import com.example.hardware.SilentFlashController
+import com.example.model.CallStatus
 import com.example.model.CallType
+import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HomeScreen
@@ -95,6 +99,8 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                     chatRepository = ChatRepository(db),
                     preferencesRepository = PreferencesRepository(app.applicationContext),
                     silentFlashController = SilentFlashController(app.applicationContext),
+                    callRingtonePlayer = CallRingtonePlayer(app.applicationContext),
+                    networkQualityMonitor = NetworkQualityMonitor(app.applicationContext),
                     appContext = app.applicationContext,
                     currentUserId = currentUserId
                 )
@@ -117,7 +123,12 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
     val isFlashBlinking by viewModel.isFlashBlinking.collectAsStateWithLifecycle()
     val isTorchLitNow by viewModel.isTorchLitNow.collectAsStateWithLifecycle()
     val isManualTorchActive by viewModel.isManualTorchActive.collectAsStateWithLifecycle()
+    val isPlayingRingtone by viewModel.isPlayingRingtone.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val phoneLookupResult by viewModel.phoneLookupResult.collectAsStateWithLifecycle()
+    val searchedPhoneE164 by viewModel.searchedPhoneE164.collectAsStateWithLifecycle()
+    val isSearchingPhone by viewModel.isSearchingPhone.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -145,8 +156,12 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                         preferences = preferences,
                         ringerState = ringerState,
                         isManualTorchActive = isManualTorchActive,
+                        isPlayingRingtone = isPlayingRingtone,
                         hasHardwareFlash = viewModel.hasHardwareFlash,
                         searchQuery = searchQuery,
+                        phoneLookupResult = phoneLookupResult,
+                        searchedPhoneE164 = searchedPhoneE164,
+                        isSearchingPhone = isSearchingPhone,
                         statusMessage = statusMessage,
                         isBusy = isBusy,
                         onSearchQueryChange = viewModel::updateSearchQuery,
@@ -158,15 +173,21 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                         },
                         onSelectAdminChat = viewModel::selectAdminChat,
                         onAddFriendByCode = viewModel::addFriendByCode,
+                        onAddFriendByPhone = viewModel::addFriendByPhoneNumber,
+                        onRegisterPhoneNumber = viewModel::registerUserPhoneNumber,
                         onSendText = viewModel::sendTextMessage,
                         onSendOriginalMedia = viewModel::sendOriginalMedia,
-                        onStartCallWithPeer = viewModel::startCallWithChatPeer,
-                        onTriggerTestCall = viewModel::triggerIncomingCallTest,
+                        onStartCallWithPeer = { chat, type -> viewModel.startCallWithChatPeer(chat, type) },
+                        onTriggerTestCall = { type -> viewModel.triggerIncomingCallTest(type) },
                         onToggleManualTorch = viewModel::toggleManualTorchTest,
                         onRefreshRinger = viewModel::refreshRingerMode,
                         onSetFlashOnSilent = viewModel::setFlashOnSilent,
                         onSetFlashOnVibrate = viewModel::setFlashOnVibrate,
                         onSetFlashPattern = viewModel::setFlashPattern,
+                        onSetPreferredCallQuality = viewModel::setPreferredCallQuality,
+                        onSetSelectedRingtone = viewModel::setSelectedRingtone,
+                        onTogglePreviewRingtone = viewModel::togglePreviewRingtone,
+                        onSetAudioPriorityLowData = viewModel::setAudioPriorityLowData,
                         onSetDarkTheme = viewModel::setDarkThemeEnabled,
                         onClearStatusMessage = viewModel::clearStatusMessage
                     )
@@ -190,6 +211,7 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                             chat = chat,
                             messagesState = messagesState,
                             currentUserId = currentUserId,
+                            preferredQuality = preferences.preferredCallQuality,
                             isBusy = isBusy,
                             showBackButton = true,
                             onBack = { navController.popBackStack() },
@@ -197,8 +219,14 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
                             onSendOriginalMedia = { uri, type, caption ->
                                 viewModel.sendOriginalMedia(chat, uri, type, caption)
                             },
+                            onSelectCallQuality = viewModel::setPreferredCallQuality,
                             onStartAudioCall = { viewModel.startCallWithChatPeer(chat, CallType.AUDIO) },
-                            onStartVideoCall = { viewModel.startCallWithChatPeer(chat, CallType.VIDEO) }
+                            onStartVideoCall = { quality ->
+                                viewModel.startCallWithChatPeer(chat, CallType.VIDEO, quality)
+                            },
+                            onStartScreenShare = { quality ->
+                                viewModel.startCallWithChatPeer(chat, CallType.SCREEN_SHARE, quality)
+                            }
                         )
                     }
                 }
@@ -206,16 +234,32 @@ private fun AuthenticatedMessengerApp(currentUserId: String) {
 
             val call = activeCall
             if (call != null) {
-                IncomingCallOverlay(
-                    call = call,
-                    currentUserId = currentUserId,
-                    ringerState = ringerState,
-                    isFlashBlinking = isFlashBlinking,
-                    isTorchLitNow = isTorchLitNow,
-                    onAccept = { viewModel.acceptCall(call.id) },
-                    onDecline = { viewModel.declineCall(call.id) },
-                    onEnd = { viewModel.endCall(call.id) }
-                )
+                if (call.resolvedStatus() == CallStatus.ACCEPTED) {
+                    ActiveCallScreen(
+                        call = call,
+                        currentUserId = currentUserId,
+                        preferredQuality = preferences.preferredCallQuality,
+                        networkStatus = networkStatus,
+                        audioPriorityLowData = preferences.audioPriorityLowData,
+                        onToggleAudioPriorityLowData = viewModel::setAudioPriorityLowData,
+                        onSelectQuality = viewModel::setPreferredCallQuality,
+                        onSwitchCallMode = { mode, quality ->
+                            viewModel.switchCallMediaMode(call.id, mode, quality)
+                        },
+                        onEndCall = { viewModel.endCall(call.id) }
+                    )
+                } else {
+                    IncomingCallOverlay(
+                        call = call,
+                        currentUserId = currentUserId,
+                        ringerState = ringerState,
+                        isFlashBlinking = isFlashBlinking,
+                        isTorchLitNow = isTorchLitNow,
+                        onAccept = { viewModel.acceptCall(call.id) },
+                        onDecline = { viewModel.declineCall(call.id) },
+                        onEnd = { viewModel.endCall(call.id) }
+                    )
+                }
             }
         }
     }

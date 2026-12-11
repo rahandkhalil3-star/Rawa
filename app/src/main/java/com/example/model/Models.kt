@@ -22,11 +22,31 @@ enum class MessageType {
 }
 
 enum class CallType {
-    AUDIO, VIDEO;
+    AUDIO, VIDEO, SCREEN_SHARE;
 
     companion object {
         fun fromRaw(raw: String?): CallType =
             entries.firstOrNull { it.name == raw } ?: AUDIO
+    }
+}
+
+enum class CallQualityPreset(
+    val labelKu: String,
+    val shortBadge: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrateMbps: Int
+) {
+    UHD_4K("4K Ultra HD (3840×2160)", "4K UHD", 3840, 2160, 30, 24),
+    QHD_2K("2K QHD (2560×1440)", "2K QHD", 2560, 1440, 30, 12),
+    FHD_1080P("Full HD (1920×1080)", "1080p", 1920, 1080, 30, 6),
+    HD_720P("HD (1280×720)", "720p", 1280, 720, 30, 3),
+    ECO_LOW_DATA("دۆخی کەمترین خەت (360p • پێشینەی دەنگ)", "کەمترین خەت", 640, 360, 15, 1);
+
+    companion object {
+        fun fromRaw(raw: String?): CallQualityPreset =
+            entries.firstOrNull { it.name == raw } ?: UHD_4K
     }
 }
 
@@ -56,10 +76,25 @@ enum class DeviceRingerState(val labelKu: String) {
     NORMAL("ئاسایی (زەنگ)")
 }
 
+enum class RingtonePreset(val labelKu: String) {
+    RONA_MELODY("ئاوازی ڕۆناچات (مێلۆدی)"),
+    CRYSTAL_CHIME("زەنگی کریستاڵی"),
+    CLASSIC_BELL("زەنگی تەلەفۆنی کلاسیک"),
+    SYSTEM_DEFAULT("زەنگی سەرەکی مۆبایل");
+
+    companion object {
+        fun fromRaw(raw: String?): RingtonePreset =
+            entries.firstOrNull { it.name == raw } ?: RONA_MELODY
+    }
+}
+
 data class AppPreferences(
     val flashOnSilent: Boolean = true,
     val flashOnVibrate: Boolean = true,
     val flashPattern: FlashPattern = FlashPattern.PULSE,
+    val preferredCallQuality: CallQualityPreset = CallQualityPreset.UHD_4K,
+    val selectedRingtone: RingtonePreset = RingtonePreset.RONA_MELODY,
+    val audioPriorityLowData: Boolean = true,
     val darkThemeEnabled: Boolean = false
 )
 
@@ -85,6 +120,8 @@ data class UserProfile(
     val photoUrl: String? = null,
     val inviteCode: String = "",
     val platform: String = ClientPlatform.ANDROID.name,
+    val phoneNumber: String? = null,
+    val phoneVerified: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -98,6 +135,20 @@ data class InviteRecord(
     val inviteCode: String = "",
     val ownerId: String = "",
     val displayName: String = "",
+    val photoUrl: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PhoneDirectoryRecord(
+    @DocumentId val id: String = "",
+    val phoneKey: String = "",
+    val phoneNumber: String = "",
+    val ownerId: String = "",
+    val displayName: String = "",
+    val inviteCode: String = "",
     val photoUrl: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -161,11 +212,13 @@ data class CallSession(
     val calleeName: String = "",
     val participantUids: List<String> = emptyList(),
     val callType: String = CallType.AUDIO.name,
+    val qualityPreset: String = CallQualityPreset.UHD_4K.name,
     val status: String = CallStatus.RINGING.name,
     val flashTriggered: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedCallType(): CallType = CallType.fromRaw(callType)
+    fun resolvedQualityPreset(): CallQualityPreset = CallQualityPreset.fromRaw(qualityPreset)
     fun resolvedStatus(): CallStatus = CallStatus.fromRaw(status)
 }

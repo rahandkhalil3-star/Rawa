@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -124,19 +125,21 @@ fun IncomingCallOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (call.resolvedCallType() == CallType.VIDEO) {
-                                Icons.Rounded.Videocam
-                            } else {
-                                Icons.Rounded.Call
+                            imageVector = when (call.resolvedCallType()) {
+                                CallType.VIDEO -> Icons.Rounded.Videocam
+                                CallType.SCREEN_SHARE -> Icons.Rounded.ScreenShare
+                                CallType.AUDIO -> Icons.Rounded.Call
                             },
                             contentDescription = null,
                             tint = CyanAccent,
                             modifier = Modifier.size(18.dp)
                         )
+                        val qualityBadge = call.resolvedQualityPreset().shortBadge
                         Text(
                             text = when {
-                                !isRinging -> "پەیوەندی چالاکە"
-                                call.resolvedCallType() == CallType.VIDEO -> stringResource(R.string.incoming_call_video)
+                                !isRinging -> "پەیوەندی چالاکە • $qualityBadge"
+                                call.resolvedCallType() == CallType.SCREEN_SHARE -> "سکرین شەیری $qualityBadge"
+                                call.resolvedCallType() == CallType.VIDEO -> "${stringResource(R.string.incoming_call_video)} • $qualityBadge"
                                 else -> stringResource(R.string.incoming_call_audio)
                             },
                             color = Color.White,

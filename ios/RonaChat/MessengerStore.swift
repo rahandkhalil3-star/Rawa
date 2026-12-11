@@ -25,11 +25,16 @@ final class MessengerStore: ObservableObject {
     // Flash & UI Preferences
     @AppStorage("flashOnSilent") var flashOnSilent: Bool = true
     @AppStorage("flashPattern") var flashPatternRaw: String = FlashPattern.PULSE.rawValue
+    @AppStorage("preferredCallQuality") var preferredCallQualityRaw: String = CallQualityPreset.UHD_4K.rawValue
+    @AppStorage("selectedRingtone") var selectedRingtoneRaw: String = RingtonePreset.RONA_MELODY.rawValue
+    @AppStorage("audioPriorityLowData") var audioPriorityLowData: Bool = true
     @Published var errorMessage: String?
     @Published var statusBanner: String?
     @Published var isBusy: Bool = false
 
     let torchController = SilentTorchController()
+    let ringtonePlayer = CallRingtonePlayer()
+    let networkMonitor = NetworkQualityMonitor()
 
     private var authHandle: AuthStateDidChangeListenerHandle?
     private var profileListener: ListenerRegistration?
@@ -45,6 +50,16 @@ final class MessengerStore: ObservableObject {
     var flashPattern: FlashPattern {
         get { FlashPattern(rawValue: flashPatternRaw) ?? .PULSE }
         set { flashPatternRaw = newValue.rawValue }
+    }
+
+    var preferredCallQuality: CallQualityPreset {
+        get { CallQualityPreset(rawValue: preferredCallQualityRaw) ?? .UHD_4K }
+        set { preferredCallQualityRaw = newValue.rawValue }
+    }
+
+    var selectedRingtone: RingtonePreset {
+        get { RingtonePreset(rawValue: selectedRingtoneRaw) ?? .RONA_MELODY }
+        set { selectedRingtoneRaw = newValue.rawValue }
     }
 
     private var db: Firestore? {
@@ -83,6 +98,7 @@ final class MessengerStore: ObservableObject {
                     self.adminChats = []
                     self.adminMessages = []
                     self.torchController.stopFlashing()
+                    self.ringtonePlayer.stopRinging()
                 }
             }
         }
@@ -282,20 +298,29 @@ final class MessengerStore: ObservableObject {
 
     private func handleCallsUpdate(_ items: [CallSession], myUid: String) {
         self.calls = items
-        let ringing = items.first { $0.status == .RINGING && ($0.calleeId == myUid || $0.callerId == myUid) }
-        self.activeCall = ringing
+        let liveCall = items.first {
+            ($0.status == .RINGING || $0.status == .ACCEPTED) &&
+            ($0.calleeId == myUid || $0.callerId == myUid)
+        }
+        self.activeCall = liveCall
 
-        if let ringing {
-            if lastTriggeredCallId != ringing.id && flashOnSilent {
+        if let ringing = liveCall, ringing.status == .RINGING {
+            if lastTriggeredCallId != ringing.id {
                 lastTriggeredCallId = ringing.id
-                torchController.startFlashing(pattern: flashPattern)
-                Task {
-                    await markCallFlashTriggered(callId: ringing.id)
+                if ringing.calleeId == myUid {
+                    ringtonePlayer.startRinging(preset: selectedRingtone)
+                }
+                if flashOnSilent {
+                    torchController.startFlashing(pattern: flashPattern)
+                    Task {
+                        await markCallFlashTriggered(callId: ringing.id)
+                    }
                 }
             }
         } else {
             lastTriggeredCallId = nil
             torchController.stopFlashing()
+            ringtonePlayer.stopRinging()
         }
     }
 
@@ -376,6 +401,105 @@ final class MessengerStore: ObservableObject {
         }
     }
 
+    func registerPhoneNumber(e164Phone: String, phoneKey: String) async {
+        guard let db, let user = currentUser else { return }
+        let uid = user.uid
+        do {
+            let userRef = db.collection("users").document(uid)
+            let snap = try await userRef.getDocument()
+            let oldPhone = snap.data()?["phoneNumber"] as? String
+            let oldKey = oldPhone?.filter(\.isNumber)
+
+            try await userRef.updateData([
+                "phoneNumber": e164Phone,
+                "phoneVerified": true,
+                "updatedAt": FieldValue.serverTimestamp()
+            ])
+
+            if let oldKey, !oldKey.isEmpty, oldKey != phoneKey {
+                try? await db.collection("phone_directory").document(oldKey).delete()
+            }
+
+            let displayName = String((userProfile?.displayName ?? user.displayName ?? "بەکارهێنەری ڕۆنا").prefix(80))
+            let inviteCode = userProfile?.inviteCode ?? deterministicInviteCode(uid: uid)
+            let dirRef = db.collection("phone_directory").document(phoneKey)
+            let dirSnap = try await dirRef.getDocument()
+            if !dirSnap.exists {
+                var payload: [String: Any] = [
+                    "phoneKey": phoneKey,
+                    "phoneNumber": e164Phone,
+                    "ownerId": uid,
+                    "displayName": displayName,
+                    "inviteCode": inviteCode,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photo = userProfile?.photoUrl { payload["photoUrl"] = photo }
+                try await dirRef.setData(payload)
+            } else {
+                var update: [String: Any] = [
+                    "phoneNumber": e164Phone,
+                    "displayName": displayName,
+                    "inviteCode": inviteCode,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let photo = userProfile?.photoUrl { update["photoUrl"] = photo }
+                try await dirRef.updateData(update)
+            }
+            statusBanner = "ژمارە تەلەفونەکەت (\(e164Phone)) تۆمار کرا ✓"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func lookupUserByPhoneNumber(phoneKey: String) async -> PhoneDirectoryRecord? {
+        guard let db, currentUser != nil else { return nil }
+        guard (6...18).contains(phoneKey.count), phoneKey.allSatisfy(\.isNumber) else { return nil }
+        do {
+            let snap = try await db.collection("phone_directory").document(phoneKey).getDocument()
+            return PhoneDirectoryRecord(document: snap)
+        } catch {
+            return nil
+        }
+    }
+
+    func startChatByPhoneNumber(e164Phone: String, phoneKey: String) async -> (chatId: String?, notFound: Bool) {
+        guard let db, let uid = currentUser?.uid else { return (nil, false) }
+        do {
+            let snap = try await db.collection("phone_directory").document(phoneKey).getDocument()
+            guard let data = snap.data(), let peerUid = data["ownerId"] as? String else {
+                return (nil, true)
+            }
+            let peerName = data["displayName"] as? String ?? "هاوڕێ"
+            let peerPhoto = data["photoUrl"] as? String
+            let isSelf = peerUid == uid
+            let members = isSelf ? [uid] : [uid, peerUid].sorted()
+            let chatId = isSelf ? "self_\(uid)" : "dm_\(members[0])_\(members[1])"
+
+            let chatRef = db.collection("chats").document(chatId)
+            let existing = try await chatRef.getDocument()
+            if !existing.exists {
+                var payload: [String: Any] = [
+                    "memberUids": members,
+                    "createdBy": uid,
+                    "title": isSelf ? "تێبینییەکانم و ڤیدیۆی 4K" : peerName,
+                    "peerName": peerName,
+                    "lastMessageText": "گفتوگۆ لە ڕێگەی ژمارە تەلەفونەوە دەستی پێکرد",
+                    "lastMessageType": MessageType.TEXT.rawValue,
+                    "selfChat": isSelf,
+                    "createdAt": FieldValue.serverTimestamp(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let peerPhoto { payload["peerPhotoUrl"] = peerPhoto }
+                try await chatRef.setData(payload)
+            }
+            return (chatId, false)
+        } catch {
+            errorMessage = error.localizedDescription
+            return (nil, false)
+        }
+    }
+
     func sendTextMessage(chat: ChatThread, text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let db, let user = currentUser else { return }
@@ -447,10 +571,16 @@ final class MessengerStore: ObservableObject {
         }
     }
 
-    func startCall(calleeId: String, calleeName: String, callType: CallType) async {
+    func startCall(
+        calleeId: String,
+        calleeName: String,
+        callType: CallType,
+        quality: CallQualityPreset? = nil
+    ) async {
         guard let db, let user = currentUser else { return }
         let callerName = user.displayName ?? userProfile?.displayName ?? "من"
         let participants = calleeId == user.uid ? [user.uid] : [user.uid, calleeId]
+        let chosenQuality = quality ?? preferredCallQuality
 
         do {
             var payload: [String: Any] = [
@@ -460,6 +590,7 @@ final class MessengerStore: ObservableObject {
                 "calleeName": String((calleeName.isEmpty ? "هاوڕێ" : calleeName).prefix(80)),
                 "participantUids": participants,
                 "callType": callType.rawValue,
+                "qualityPreset": chosenQuality.rawValue,
                 "status": CallStatus.RINGING.rawValue,
                 "flashTriggered": false,
                 "createdAt": FieldValue.serverTimestamp(),
@@ -474,9 +605,19 @@ final class MessengerStore: ObservableObject {
         }
     }
 
+    func updateCallMediaMode(callId: String, callType: CallType, quality: CallQualityPreset) async {
+        guard let db else { return }
+        try? await db.collection("calls").document(callId).updateData([
+            "callType": callType.rawValue,
+            "qualityPreset": quality.rawValue,
+            "updatedAt": FieldValue.serverTimestamp()
+        ])
+    }
+
     func updateCallStatus(callId: String, status: CallStatus) async {
         guard let db else { return }
         torchController.stopFlashing()
+        ringtonePlayer.stopRinging()
         do {
             try await db.collection("calls").document(callId).updateData([
                 "status": status.rawValue,

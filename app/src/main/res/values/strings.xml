@@ -7,7 +7,7 @@
     <string name="tab_calls">پەیوەندییەکان</string>
     <string name="tab_settings">ڕێکخستنەکان</string>
     <string name="tab_admin">ئەدمین</string>
-    <string name="search_chats_hint">گەڕان لە گفتوگۆکاندا...</string>
+    <string name="search_chats_hint">گەڕان بە ناو یان ژمارە تەلەفون...</string>
     <string name="no_chats_title">هێشتا گفتوگۆت نییە</string>
     <string name="no_chats_subtitle">کۆدی هاوڕێیەکەت زیاد بکە یان تێبینییە تایبەتەکانت بەکاربهێنە بۆ ناردنی فایل و ڤیدیۆی 4K.</string>
     <string name="message_input_hint">نامەیەک بنووسە...</string>

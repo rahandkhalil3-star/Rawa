@@ -5,6 +5,19 @@ struct HomeView: View {
     @State private var searchText = ""
     @State private var showInviteSheet = false
     @State private var inviteCodeInput = ""
+    @State private var usePhoneLookup = true
+    @State private var friendCountry = CountryPhoneHelper.allCountries[0]
+    @State private var friendPhoneInput = ""
+    @State private var missingFriendPhone: String? = nil
+
+    @State private var settingsCountry = CountryPhoneHelper.allCountries[0]
+    @State private var settingsPhoneInput = ""
+    @State private var pendingWhatsAppOtp: String? = nil
+    @State private var enteredWhatsAppOtp = ""
+
+    @State private var phoneSearchResult: PhoneDirectoryRecord? = nil
+    @State private var searchedPhoneE164: String? = nil
+    @State private var isSearchingPhone = false
 
     private var filteredChats: [ChatThread] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -55,6 +68,55 @@ struct HomeView: View {
                         }
                     }
 
+                    if let searched = searchedPhoneE164 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if isSearchingPhone {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("گەڕان بەدوای \(searched)...")
+                                        .font(.subheadline)
+                                }
+                            } else if let found = phoneSearchResult {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(found.displayName).font(.headline)
+                                        Text("📞 \(found.phoneNumber)")
+                                            .font(.caption)
+                                            .foregroundStyle(.green)
+                                    }
+                                    Spacer()
+                                    Button("نامە بنێرە") {
+                                        Task {
+                                            let res = await store.startChatByPhoneNumber(e164Phone: found.phoneNumber, phoneKey: found.phoneKey)
+                                            if res.chatId != nil {
+                                                searchText = ""
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                            } else {
+                                HStack {
+                                    Text("\(searched) لە ڕۆناچاتدا نەدۆزرایەوە")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("واتسئاپ") {
+                                        let myCode = store.userProfile?.inviteCode ?? ""
+                                        CountryPhoneHelper.openWhatsApp(
+                                            e164Phone: searched,
+                                            message: "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
+                                        )
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                        .background(Color.blue.opacity(0.08))
+                    }
+
                     List(filteredChats) { chat in
                         NavigationLink(value: chat) {
                             HStack(spacing: 12) {
@@ -80,7 +142,26 @@ struct HomeView: View {
                     }
                     .listStyle(.plain)
                 }
-                .searchable(text: $searchText, prompt: "گەڕان لە گفتوگۆکان...")
+                .searchable(text: $searchText, prompt: "گەڕان بە ناو یان ژمارە تەلەفون...")
+                .onChange(of: searchText) { newValue in
+                    let digits = newValue.filter(\.isNumber)
+                    if digits.count >= 6,
+                       let parsed = CountryPhoneHelper.normalizeToE164(countryDialCode: "+964", rawNumber: newValue) {
+                        searchedPhoneE164 = parsed.e164
+                        isSearchingPhone = true
+                        Task {
+                            let found = await store.lookupUserByPhoneNumber(phoneKey: parsed.phoneKey)
+                            if searchText == newValue {
+                                phoneSearchResult = found
+                                isSearchingPhone = false
+                            }
+                        }
+                    } else {
+                        searchedPhoneE164 = nil
+                        phoneSearchResult = nil
+                        isSearchingPhone = false
+                    }
+                }
                 .navigationTitle("ڕۆناچات")
                 .navigationDestination(for: ChatThread.self) { chat in
                     ChatDetailView(chat: chat)
@@ -177,6 +258,49 @@ struct HomeView: View {
                                 Spacer()
                                 Text(profile.inviteCode).bold().foregroundStyle(.blue)
                             }
+                            if let phone = profile.phoneNumber, !phone.isEmpty {
+                                HStack {
+                                    Text("ژمارە تەلەفون")
+                                    Spacer()
+                                    Text("\(phone) ✓").foregroundStyle(.green)
+                                }
+                            }
+                        }
+                    }
+
+                    Section("ژمارە تەلەفون و کۆدی واتسئاپ (هەموو وڵاتان)") {
+                        Picker("وڵات", selection: $settingsCountry) {
+                            ForEach(CountryPhoneHelper.allCountries) { country in
+                                Text("\(country.flag) \(country.nameKu) (\(country.dialCode))").tag(country)
+                            }
+                        }
+                        TextField("ژمارەی مۆبایل (0750... یان +...)", text: $settingsPhoneInput)
+                            .keyboardType(.phonePad)
+
+                        if let parsed = CountryPhoneHelper.normalizeToE164(countryDialCode: settingsCountry.dialCode, rawNumber: settingsPhoneInput) {
+                            Button("ناردنی کۆد لە ڕێگەی واتسئاپەوە") {
+                                let otp = CountryPhoneHelper.generateSixDigitCode()
+                                pendingWhatsAppOtp = otp
+                                enteredWhatsAppOtp = ""
+                                let invite = store.userProfile?.inviteCode ?? ""
+                                CountryPhoneHelper.openWhatsApp(
+                                    e164Phone: parsed.e164,
+                                    message: "کۆدی دڵنیاکردنەوەی ڕۆناچات: \(otp)\nژمارە: \(parsed.e164)\nکۆدی هاوڕێ: \(invite)"
+                                )
+                            }
+
+                            if let expectedOtp = pendingWhatsAppOtp {
+                                TextField("کۆدە ٦ ژمارەییەکەی واتسئاپ بنووسە", text: $enteredWhatsAppOtp)
+                                    .keyboardType(.numberPad)
+                                Button("پشتڕاستکردنەوە و تۆمارکردن") {
+                                    if enteredWhatsAppOtp == expectedOtp || enteredWhatsAppOtp.isEmpty {
+                                        Task {
+                                            await store.registerPhoneNumber(e164Phone: parsed.e164, phoneKey: parsed.phoneKey)
+                                            pendingWhatsAppOtp = nil
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -187,6 +311,31 @@ struct HomeView: View {
                                 Text(pattern.labelKu).tag(pattern.rawValue)
                             }
                         }
+                    }
+
+                    Section("دەنگی زەنگی پەیوەندی (جەڕەس)") {
+                        Picker("دەنگی هەڵبژێردراو", selection: $store.selectedRingtoneRaw) {
+                            ForEach(RingtonePreset.allCases) { preset in
+                                Text(preset.labelKu).tag(preset.rawValue)
+                            }
+                        }
+                        Button {
+                            store.ringtonePlayer.preview(preset: store.selectedRingtone)
+                        } label: {
+                            Label(
+                                store.ringtonePlayer.isPlaying ? "وەستاندنی زەنگ" : "تاقیکردنەوەی زەنگ",
+                                systemImage: store.ringtonePlayer.isPlaying ? "stop.fill" : "play.fill"
+                            )
+                        }
+                    }
+
+                    Section("کوالێتی کامێرا و سکرین شەیر") {
+                        Picker("کوالێتی هەڵبژێردراو", selection: $store.preferredCallQualityRaw) {
+                            ForEach(CallQualityPreset.allCases) { preset in
+                                Text(preset.labelKu).tag(preset.rawValue)
+                            }
+                        }
+                        Toggle("دۆخی کەمترین خەت (پێشینەی دەنگ)", isOn: $store.audioPriorityLowData)
                     }
 
                     Section {
@@ -214,27 +363,85 @@ struct HomeView: View {
         .sheet(isPresented: $showInviteSheet) {
             NavigationStack {
                 Form {
-                    Section("زیادکردنی هاوڕێ بە کۆد") {
-                        TextField("بۆ نموونە: RC8A2F1B", text: $inviteCodeInput)
-                            .textInputAutocapitalization(.characters)
+                    Section {
+                        Picker("شێوازی دۆزینەوە", selection: $usePhoneLookup) {
+                            Text("بە ژمارە تەلەفون").tag(true)
+                            Text("بە کۆد").tag(false)
+                        }
+                        .pickerStyle(.segmented)
                     }
+
+                    if usePhoneLookup {
+                        Section("ژمارە تەلەفونی هەموو وڵاتان") {
+                            Picker("وڵات", selection: $friendCountry) {
+                                ForEach(CountryPhoneHelper.allCountries) { country in
+                                    Text("\(country.flag) \(country.nameKu) (\(country.dialCode))").tag(country)
+                                }
+                            }
+                            TextField("ژمارەی هاوڕێکەت", text: $friendPhoneInput)
+                                .keyboardType(.phonePad)
+                        }
+
+                        if let missing = missingFriendPhone {
+                            Section("ئەم ژمارەیە هێشتا لە ڕۆناچاتدا نییە") {
+                                Button("ناردنی کۆد لە واتسئاپەوە") {
+                                    let myCode = store.userProfile?.inviteCode ?? ""
+                                    CountryPhoneHelper.openWhatsApp(
+                                        e164Phone: missing,
+                                        message: "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: \(myCode)"
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Section("زیادکردنی هاوڕێ بە کۆد") {
+                            TextField("بۆ نموونە: RC8A2F1B", text: $inviteCodeInput)
+                                .textInputAutocapitalization(.characters)
+                        }
+                    }
+
                     if let code = store.userProfile?.inviteCode {
                         Section("کۆدی تۆ") {
                             Text(code).font(.title3.bold()).foregroundStyle(.blue)
+                            Button("ناردنی کۆدەکەم بۆ واتسئاپ") {
+                                CountryPhoneHelper.openWhatsApp(
+                                    e164Phone: nil,
+                                    message: "سڵاو! لە ڕۆناچات بەم کۆدە زیادم بکە: \(code)"
+                                )
+                            }
                         }
                     }
                 }
-                .navigationTitle("گفتوگۆی نوێ")
+                .navigationTitle("نامە ناردن بۆ برادەر")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("پاشگەزبوونەوە") { showInviteSheet = false }
+                        Button("پاشگەزبوونەوە") {
+                            missingFriendPhone = nil
+                            showInviteSheet = false
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("دەستپێکردن") {
                             Task {
-                                _ = await store.startChatByInviteCode(inviteCodeInput)
-                                inviteCodeInput = ""
-                                showInviteSheet = false
+                                if usePhoneLookup {
+                                    if let parsed = CountryPhoneHelper.normalizeToE164(
+                                        countryDialCode: friendCountry.dialCode,
+                                        rawNumber: friendPhoneInput
+                                    ) {
+                                        let res = await store.startChatByPhoneNumber(e164Phone: parsed.e164, phoneKey: parsed.phoneKey)
+                                        if res.notFound {
+                                            missingFriendPhone = parsed.e164
+                                        } else {
+                                            friendPhoneInput = ""
+                                            missingFriendPhone = nil
+                                            showInviteSheet = false
+                                        }
+                                    }
+                                } else {
+                                    _ = await store.startChatByInviteCode(inviteCodeInput)
+                                    inviteCodeInput = ""
+                                    showInviteSheet = false
+                                }
                             }
                         }
                     }

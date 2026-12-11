@@ -6,10 +6,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
+import com.example.data.PhoneNotRegisteredException
 import com.example.data.PreferencesRepository
+import com.example.hardware.CallRingtonePlayer
+import com.example.hardware.NetworkQualityMonitor
+import com.example.hardware.NetworkStatus
 import com.example.hardware.SilentFlashController
 import com.example.media.MediaAttachmentHelper
 import com.example.model.AppPreferences
+import com.example.model.CallQualityPreset
 import com.example.model.CallSession
 import com.example.model.CallStatus
 import com.example.model.CallType
@@ -18,8 +23,11 @@ import com.example.model.ChatThread
 import com.example.model.DeviceRingerState
 import com.example.model.FlashPattern
 import com.example.model.MessageType
+import com.example.model.PhoneDirectoryRecord
+import com.example.model.RingtonePreset
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.util.CountryPhoneHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +49,8 @@ class MessengerViewModel(
     private val chatRepository: ChatRepository,
     private val preferencesRepository: PreferencesRepository,
     private val silentFlashController: SilentFlashController,
+    private val callRingtonePlayer: CallRingtonePlayer,
+    private val networkQualityMonitor: NetworkQualityMonitor,
     private val appContext: Context,
     val currentUserId: String,
     val isAdmin: Boolean = chatRepository.isCurrentUserAdmin()
@@ -61,10 +71,22 @@ class MessengerViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _phoneLookupResult = MutableStateFlow<PhoneDirectoryRecord?>(null)
+    val phoneLookupResult: StateFlow<PhoneDirectoryRecord?> = _phoneLookupResult.asStateFlow()
+
+    private val _searchedPhoneE164 = MutableStateFlow<String?>(null)
+    val searchedPhoneE164: StateFlow<String?> = _searchedPhoneE164.asStateFlow()
+
+    private val _isSearchingPhone = MutableStateFlow(false)
+    val isSearchingPhone: StateFlow<Boolean> = _isSearchingPhone.asStateFlow()
+
     val ringerState: StateFlow<DeviceRingerState> = silentFlashController.ringerState
     val isFlashBlinking: StateFlow<Boolean> = silentFlashController.isFlashBlinking
     val isTorchLitNow: StateFlow<Boolean> = silentFlashController.isTorchLitNow
     val isManualTorchActive: StateFlow<Boolean> = silentFlashController.isManualTestActive
+    val isPlayingRingtone: StateFlow<Boolean> = callRingtonePlayer.isPlayingRingtone
+    val networkStatus: StateFlow<NetworkStatus> = networkQualityMonitor.networkStatus
+    val estimatedDownKbps: StateFlow<Int> = networkQualityMonitor.estimatedDownKbps
     val hasHardwareFlash: Boolean = silentFlashController.hasHardwareFlash
 
     val preferences: StateFlow<AppPreferences> = preferencesRepository.preferencesFlow
@@ -223,6 +245,7 @@ class MessengerViewModel(
     }
 
     private var flashedCallId: String? = null
+    private var activeRingingSignature: String? = null
 
     init {
         viewModelScope.launch {
@@ -231,16 +254,17 @@ class MessengerViewModel(
             }
         }
 
-        // Automatically trigger camera flash when an incoming call arrives on Silent/Vibrate mode
+        // Automatically trigger camera flash and ringtone/vibration when an incoming call arrives
         viewModelScope.launch {
-            combine(activeCall, preferences, ringerState) { call, prefs, _ ->
-                call to prefs
-            }.collectLatest { (call, prefs) ->
+            combine(activeCall, preferences, ringerState) { call, prefs, currentRinger ->
+                Triple(call, prefs, currentRinger)
+            }.collectLatest { (call, prefs, currentRinger) ->
                 val isIncomingRinging = call != null &&
                     call.resolvedStatus() == CallStatus.RINGING &&
                     call.calleeId == currentUserId
 
                 if (isIncomingRinging && call != null) {
+                    val refreshedRinger = silentFlashController.refreshRingerState()
                     val shouldFlash = silentFlashController.shouldFlashForIncomingCall(prefs)
                     if (shouldFlash) {
                         silentFlashController.startIncomingCallFlash(prefs.flashPattern)
@@ -251,8 +275,20 @@ class MessengerViewModel(
                     } else {
                         silentFlashController.stopIncomingCallFlash()
                     }
-                } else if (!silentFlashController.isManualTestActive.value) {
-                    silentFlashController.stopIncomingCallFlash()
+
+                    val signature = "${call.id}|${refreshedRinger.name}|${prefs.selectedRingtone.name}|${currentRinger.name}"
+                    if (activeRingingSignature != signature) {
+                        activeRingingSignature = signature
+                        callRingtonePlayer.startRinging(refreshedRinger, prefs.selectedRingtone)
+                    }
+                } else {
+                    if (activeRingingSignature != null) {
+                        activeRingingSignature = null
+                        callRingtonePlayer.stopRinging()
+                    }
+                    if (!silentFlashController.isManualTestActive.value) {
+                        silentFlashController.stopIncomingCallFlash()
+                    }
                 }
             }
         }
@@ -268,6 +304,25 @@ class MessengerViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        val digitsOnly = query.filter(Char::isDigit)
+        if (digitsOnly.length >= 6) {
+            val parsed = CountryPhoneHelper.normalizeToE164("+964", query)
+            if (parsed != null) {
+                _searchedPhoneE164.value = parsed.first
+                _isSearchingPhone.value = true
+                viewModelScope.launch {
+                    val result = chatRepository.lookupUserByPhoneNumber(parsed.second)
+                    if (_searchQuery.value == query) {
+                        _phoneLookupResult.value = result.getOrNull()
+                        _isSearchingPhone.value = false
+                    }
+                }
+                return
+            }
+        }
+        _searchedPhoneE164.value = null
+        _phoneLookupResult.value = null
+        _isSearchingPhone.value = false
     }
 
     fun clearStatusMessage() {
@@ -286,6 +341,44 @@ class MessengerViewModel(
                     _isBusy.value = false
                     _statusMessage.value = err.message ?: "هەڵە لە دۆزینەوەی هاوڕێ"
                 }
+        }
+    }
+
+    fun addFriendByPhoneNumber(
+        e164Phone: String,
+        phoneKey: String,
+        onChatReady: (String) -> Unit,
+        onPhoneNotFoundOfferWhatsApp: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            chatRepository.startChatByPhoneNumber(e164Phone, phoneKey)
+                .onSuccess { chatId ->
+                    _isBusy.value = false
+                    onChatReady(chatId)
+                }
+                .onFailure { err ->
+                    _isBusy.value = false
+                    if (err is PhoneNotRegisteredException) {
+                        onPhoneNotFoundOfferWhatsApp(err.e164Phone)
+                    } else {
+                        _statusMessage.value = err.message ?: "هەڵە لە گەڕان بەدوای ژمارەدا"
+                    }
+                }
+        }
+    }
+
+    fun registerUserPhoneNumber(e164Phone: String, phoneKey: String, verified: Boolean = true) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            chatRepository.registerPhoneNumber(e164Phone, phoneKey, verified)
+                .onSuccess {
+                    _statusMessage.value = "ژمارەکەت ($e164Phone) بە سەرکەوتوویی تۆمار کرا و هاوڕێکانت دەتوانن نامەت بۆ بنێرن"
+                }
+                .onFailure { err ->
+                    _statusMessage.value = err.message ?: "نەتوانرا ژمارە تەلەفون تۆمار بکرێت"
+                }
+            _isBusy.value = false
         }
     }
 
@@ -330,7 +423,11 @@ class MessengerViewModel(
         }
     }
 
-    fun startCallWithChatPeer(chat: ChatThread, callType: CallType) {
+    fun startCallWithChatPeer(
+        chat: ChatThread,
+        callType: CallType,
+        qualityPreset: CallQualityPreset = preferences.value.preferredCallQuality
+    ) {
         val peerUid = if (chat.selfChat) {
             currentUserId
         } else {
@@ -343,25 +440,40 @@ class MessengerViewModel(
         }
         viewModelScope.launch {
             silentFlashController.refreshRingerState()
-            chatRepository.startCall(peerUid, peerName, callType)
+            chatRepository.startCall(peerUid, peerName, callType, qualityPreset)
+                .onSuccess { callId ->
+                    // If testing on self-chat with VIDEO or SCREEN_SHARE, enter active call immediately if desired?
+                    // Keeping RINGING allows silent flash test; user taps Accept to open 4K Camera / 4K Screen Share.
+                }
                 .onFailure { err ->
                     _statusMessage.value = err.message ?: "نەتوانرا پەیوەندی دەست پێبکرێت"
                 }
         }
     }
 
-    fun triggerIncomingCallTest(callType: CallType = CallType.VIDEO) {
+    fun triggerIncomingCallTest(
+        callType: CallType = CallType.VIDEO,
+        qualityPreset: CallQualityPreset = preferences.value.preferredCallQuality
+    ) {
         val myName = userProfile.value?.displayName ?: "پەیوەندی تاقیکردنەوە"
         viewModelScope.launch {
             silentFlashController.refreshRingerState()
-            chatRepository.startCall(currentUserId, myName, callType)
+            chatRepository.startCall(currentUserId, myName, callType, qualityPreset)
                 .onFailure { err ->
                     _statusMessage.value = err.message ?: "هەڵە لە دروستکردنی پەیوەندی تاقیکردنەوە"
                 }
         }
     }
 
+    fun switchCallMediaMode(callId: String, callType: CallType, qualityPreset: CallQualityPreset) {
+        viewModelScope.launch {
+            chatRepository.updateCallMediaMode(callId, callType, qualityPreset)
+        }
+    }
+
     fun acceptCall(callId: String) {
+        activeRingingSignature = null
+        callRingtonePlayer.stopRinging()
         silentFlashController.stopIncomingCallFlash()
         viewModelScope.launch {
             chatRepository.updateCallStatus(callId, CallStatus.ACCEPTED)
@@ -369,6 +481,8 @@ class MessengerViewModel(
     }
 
     fun declineCall(callId: String) {
+        activeRingingSignature = null
+        callRingtonePlayer.stopRinging()
         silentFlashController.stopIncomingCallFlash()
         viewModelScope.launch {
             chatRepository.updateCallStatus(callId, CallStatus.DECLINED)
@@ -376,6 +490,8 @@ class MessengerViewModel(
     }
 
     fun endCall(callId: String) {
+        activeRingingSignature = null
+        callRingtonePlayer.stopRinging()
         silentFlashController.stopIncomingCallFlash()
         viewModelScope.launch {
             chatRepository.updateCallStatus(callId, CallStatus.ENDED)
@@ -392,6 +508,26 @@ class MessengerViewModel(
 
     fun setFlashPattern(pattern: FlashPattern) {
         viewModelScope.launch { preferencesRepository.setFlashPattern(pattern) }
+    }
+
+    fun setPreferredCallQuality(quality: CallQualityPreset) {
+        viewModelScope.launch { preferencesRepository.setPreferredCallQuality(quality) }
+    }
+
+    fun setSelectedRingtone(preset: RingtonePreset) {
+        viewModelScope.launch { preferencesRepository.setSelectedRingtone(preset) }
+    }
+
+    fun togglePreviewRingtone(preset: RingtonePreset) {
+        if (callRingtonePlayer.isPlayingRingtone.value) {
+            callRingtonePlayer.stopRinging()
+        } else {
+            callRingtonePlayer.previewRingtone(preset)
+        }
+    }
+
+    fun setAudioPriorityLowData(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAudioPriorityLowData(enabled) }
     }
 
     fun setDarkThemeEnabled(enabled: Boolean) {
@@ -413,6 +549,8 @@ class MessengerViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        callRingtonePlayer.stopRinging()
+        networkQualityMonitor.release()
         silentFlashController.release()
     }
 

@@ -130,6 +130,20 @@ test("Invites collection: single-doc get works for signed-in users; blanket list
   await assertSucceeds(bobDb.collection("invites").doc("RCAL01").get());
   await assertFails(bobDb.collection("invites").get());
   await assertSucceeds(aliceDb.collection("invites").where("ownerId", "==", ALICE_UID).get());
+
+  await assertSucceeds(
+    aliceDb.collection("phone_directory").doc("9647501234567").set({
+      phoneKey: "9647501234567",
+      phoneNumber: "+9647501234567",
+      ownerId: ALICE_UID,
+      displayName: "Alice",
+      inviteCode: "RCAL01",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(bobDb.collection("phone_directory").doc("9647501234567").get());
+  await assertFails(bobDb.collection("phone_directory").get());
 });
 
 test("Chats & 4K lossless messages: member queries succeed; non-member access fails", async () => {
@@ -289,6 +303,7 @@ test("Calls collection: RINGING -> ACCEPTED -> ENDED succeeds; terminal state lo
       calleeName: "Bob",
       participantUids: [ALICE_UID, BOB_UID],
       callType: "VIDEO",
+      qualityPreset: "UHD_4K",
       status: "RINGING",
       flashTriggered: false,
       createdAt: past,
@@ -302,6 +317,8 @@ test("Calls collection: RINGING -> ACCEPTED -> ENDED succeeds; terminal state lo
   await assertSucceeds(
     bobDb.collection("calls").doc("call_1").update({
       flashTriggered: true,
+      callType: "SCREEN_SHARE",
+      qualityPreset: "ECO_LOW_DATA",
       status: "ACCEPTED",
       updatedAt: new Date(Date.now() - 1000),
     })

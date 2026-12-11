@@ -13,6 +13,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Cache Swift Package Manager dependencies
+        uses: actions/cache@v4
+        with:
+          path: ios/.derivedData/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
       - name: Restore GoogleService-Info.plist if configured
         env:
           GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
@@ -38,22 +46,34 @@ jobs:
             fi
           fi
 
-      - name: Build unsigned iOS archive
+      - name: Build unsigned iOS app
         run: |
-          xcodebuild archive \
+          set -o pipefail
+          xcodebuild build \
             -project ios/RonaChat.xcodeproj \
             -scheme RonaChat \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath build/RonaChat.xcarchive \
+            -derivedDataPath ios/.derivedData \
+            -jobs "$(sysctl -n hw.ncpu)" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee ios-build.log
+
+      - name: Report iOS failure summary
+        if: failure()
+        run: |
+          echo "### iOS Build Failure Log" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 100 ios-build.log >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
-          cp -R build/RonaChat.xcarchive/Products/Applications/*.app Payload/
+          APP_PATH=$(find ios/.derivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
+          echo "Packaging $APP_PATH"
+          cp -R "$APP_PATH" Payload/
           zip -r RonaChat-iOS-Unsigned.ipa Payload
           rm -rf Payload
 

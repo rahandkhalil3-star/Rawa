@@ -113,6 +113,24 @@ struct ChatDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(CallQualityPreset.allCases) { preset in
+                        Button {
+                            store.preferredCallQuality = preset
+                        } label: {
+                            HStack {
+                                Text(preset.labelKu)
+                                if store.preferredCallQuality == preset {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(store.preferredCallQuality.shortBadge)
+                        .font(.caption.bold())
+                }
+
                 Button {
                     Task { await store.startCall(calleeId: peerId, calleeName: chatTitle, callType: .AUDIO) }
                 } label: {
@@ -120,9 +138,15 @@ struct ChatDetailView: View {
                 }
 
                 Button {
-                    Task { await store.startCall(calleeId: peerId, calleeName: chatTitle, callType: .VIDEO) }
+                    Task { await store.startCall(calleeId: peerId, calleeName: chatTitle, callType: .VIDEO, quality: store.preferredCallQuality) }
                 } label: {
                     Image(systemName: "video.fill")
+                }
+
+                Button {
+                    Task { await store.startCall(calleeId: peerId, calleeName: chatTitle, callType: .SCREEN_SHARE, quality: store.preferredCallQuality) }
+                } label: {
+                    Image(systemName: "rectangle.on.rectangle")
                 }
             }
         }

@@ -40,12 +40,16 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -56,6 +60,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -82,6 +87,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.media.MediaAttachmentHelper
+import com.example.model.CallQualityPreset
 import com.example.model.CallType
 import com.example.model.ChatMessage
 import com.example.model.ChatThread
@@ -96,23 +102,27 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     chat: ChatThread,
     messagesState: UiState<List<ChatMessage>>,
     currentUserId: String,
+    preferredQuality: CallQualityPreset = CallQualityPreset.UHD_4K,
     isBusy: Boolean,
     showBackButton: Boolean = true,
     onBack: () -> Unit,
     onSendText: (String) -> Unit,
     onSendOriginalMedia: (android.net.Uri, MessageType?, String) -> Unit,
+    onSelectCallQuality: (CallQualityPreset) -> Unit = {},
     onStartAudioCall: () -> Unit,
-    onStartVideoCall: () -> Unit
+    onStartVideoCall: (CallQualityPreset) -> Unit,
+    onStartScreenShare: (CallQualityPreset) -> Unit = {}
 ) {
     val context = LocalContext.current
     var messageText by remember { mutableStateOf("") }
     var playingVideoPath by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingCallLaunchType by remember { mutableStateOf<CallType?>(null) }
     val listState = rememberLazyListState()
 
     val video4kPicker = rememberLauncherForActivityResult(
@@ -206,13 +216,23 @@ fun ChatScreen(
                         )
                     }
                     IconButton(
-                        onClick = onStartVideoCall,
+                        onClick = { pendingCallLaunchType = CallType.VIDEO },
                         modifier = Modifier.testTag("chat_video_call_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Videocam,
-                            contentDescription = "پەیوەندی ڤیدیۆیی",
+                            contentDescription = "پەیوەندی ڤیدیۆیی 4K",
                             tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { pendingCallLaunchType = CallType.SCREEN_SHARE },
+                        modifier = Modifier.testTag("chat_screen_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenShare,
+                            contentDescription = "سکرین شەیری 4K",
+                            tint = CyanAccent
                         )
                     }
                 }
@@ -406,6 +426,64 @@ fun ChatScreen(
             filePath = videoToPlay.first,
             title = videoToPlay.second,
             onDismiss = { playingVideoPath = null }
+        )
+    }
+
+    val launchType = pendingCallLaunchType
+    if (launchType != null) {
+        var chosenQuality by remember(launchType) { mutableStateOf(preferredQuality) }
+        AlertDialog(
+            onDismissRequest = { pendingCallLaunchType = null },
+            title = {
+                Text(
+                    text = if (launchType == CallType.SCREEN_SHARE) {
+                        "سکرین شەیر • هەڵبژاردنی کوالێتی"
+                    } else {
+                        "پەیوەندی کامێرا • هەڵبژاردنی کوالێتی"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "کوالێتی و وردی پەخش هەڵبژێرە (تا 4K Ultra HD):",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CallQualityPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = chosenQuality == preset,
+                                onClick = { chosenQuality = preset },
+                                label = { Text(preset.labelKu) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSelectCallQuality(chosenQuality)
+                        pendingCallLaunchType = null
+                        if (launchType == CallType.SCREEN_SHARE) {
+                            onStartScreenShare(chosenQuality)
+                        } else {
+                            onStartVideoCall(chosenQuality)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_call_quality_button")
+                ) {
+                    Text("دەستپێکردن (${chosenQuality.shortBadge})")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCallLaunchType = null }) {
+                    Text("پاشگەزبوونەوە")
+                }
+            }
         )
     }
 }

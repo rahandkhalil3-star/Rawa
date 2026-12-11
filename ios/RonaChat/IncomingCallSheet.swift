@@ -51,7 +51,11 @@ struct IncomingCallSheet: View {
                     Text(call.callerName)
                         .font(.largeTitle.bold())
                         .foregroundStyle(.white)
-                    Text(call.callType == .VIDEO ? "پەیوەندیی ڤیدیۆیی" : "پەیوەندیی دەنگی")
+                    Text(
+                        call.callType == .SCREEN_SHARE
+                        ? "سکرین شەیری \(call.qualityPreset.shortBadge)"
+                        : (call.callType == .VIDEO ? "پەیوەندیی ڤیدیۆیی \(call.qualityPreset.shortBadge)" : "پەیوەندیی دەنگی")
+                    )
                         .font(.headline)
                         .foregroundStyle(.white.opacity(0.8))
                 }

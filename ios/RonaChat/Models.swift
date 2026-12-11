@@ -17,6 +17,37 @@ enum MessageType: String {
 enum CallType: String {
     case AUDIO
     case VIDEO
+    case SCREEN_SHARE
+}
+
+enum CallQualityPreset: String, CaseIterable, Identifiable {
+    case UHD_4K
+    case QHD_2K
+    case FHD_1080P
+    case HD_720P
+    case ECO_LOW_DATA
+
+    var id: String { rawValue }
+
+    var shortBadge: String {
+        switch self {
+        case .UHD_4K: return "4K UHD"
+        case .QHD_2K: return "2K QHD"
+        case .FHD_1080P: return "1080p"
+        case .HD_720P: return "720p"
+        case .ECO_LOW_DATA: return "کەمترین خەت"
+        }
+    }
+
+    var labelKu: String {
+        switch self {
+        case .UHD_4K: return "4K Ultra HD (3840×2160)"
+        case .QHD_2K: return "2K QHD (2560×1440)"
+        case .FHD_1080P: return "Full HD (1920×1080)"
+        case .HD_720P: return "HD (1280×720)"
+        case .ECO_LOW_DATA: return "دۆخی کەمترین خەت (360p • پێشینەی دەنگ)"
+        }
+    }
 }
 
 enum CallStatus: String {
@@ -59,6 +90,24 @@ enum FlashPattern: String, CaseIterable, Identifiable {
     }
 }
 
+enum RingtonePreset: String, CaseIterable, Identifiable {
+    case RONA_MELODY
+    case CRYSTAL_CHIME
+    case CLASSIC_BELL
+    case SYSTEM_DEFAULT
+
+    var id: String { rawValue }
+
+    var labelKu: String {
+        switch self {
+        case .RONA_MELODY: return "ئاوازی ڕۆناچات (مێلۆدی)"
+        case .CRYSTAL_CHIME: return "زەنگی کریستاڵی"
+        case .CLASSIC_BELL: return "زەنگی تەلەفۆنی کلاسیک"
+        case .SYSTEM_DEFAULT: return "زەنگی سەرەکی مۆبایل"
+        }
+    }
+}
+
 enum ClientPlatform: String {
     case ANDROID
     case IOS
@@ -79,6 +128,8 @@ struct UserProfile: Identifiable, Hashable {
     let photoUrl: String?
     let inviteCode: String
     let platform: ClientPlatform
+    let phoneNumber: String?
+    let phoneVerified: Bool
     let createdAt: Date
 
     init?(document: DocumentSnapshot) {
@@ -90,11 +141,34 @@ struct UserProfile: Identifiable, Hashable {
         self.photoUrl = data["photoUrl"] as? String
         self.inviteCode = data["inviteCode"] as? String ?? ""
         self.platform = ClientPlatform(rawValue: data["platform"] as? String ?? "ANDROID") ?? .ANDROID
+        self.phoneNumber = data["phoneNumber"] as? String
+        self.phoneVerified = data["phoneVerified"] as? Bool ?? false
         if let ts = data["createdAt"] as? Timestamp {
             self.createdAt = ts.dateValue()
         } else {
             self.createdAt = Date(timeIntervalSince1970: 0)
         }
+    }
+}
+
+struct PhoneDirectoryRecord: Identifiable, Hashable {
+    let id: String
+    let phoneKey: String
+    let phoneNumber: String
+    let ownerId: String
+    let displayName: String
+    let inviteCode: String
+    let photoUrl: String?
+
+    init?(document: DocumentSnapshot) {
+        guard let data = document.data() else { return nil }
+        self.id = document.documentID
+        self.phoneKey = data["phoneKey"] as? String ?? document.documentID
+        self.phoneNumber = data["phoneNumber"] as? String ?? ""
+        self.ownerId = data["ownerId"] as? String ?? ""
+        self.displayName = data["displayName"] as? String ?? "هاوڕێ"
+        self.inviteCode = data["inviteCode"] as? String ?? ""
+        self.photoUrl = data["photoUrl"] as? String
     }
 }
 
@@ -187,6 +261,7 @@ struct CallSession: Identifiable, Hashable {
     let calleeName: String
     let participantUids: [String]
     let callType: CallType
+    let qualityPreset: CallQualityPreset
     let status: CallStatus
     let flashTriggered: Bool
     let updatedAt: Date
@@ -201,6 +276,7 @@ struct CallSession: Identifiable, Hashable {
         self.calleeName = data["calleeName"] as? String ?? ""
         self.participantUids = data["participantUids"] as? [String] ?? []
         self.callType = CallType(rawValue: data["callType"] as? String ?? "AUDIO") ?? .AUDIO
+        self.qualityPreset = CallQualityPreset(rawValue: data["qualityPreset"] as? String ?? "UHD_4K") ?? .UHD_4K
         self.status = CallStatus(rawValue: data["status"] as? String ?? "ENDED") ?? .ENDED
         self.flashTriggered = data["flashTriggered"] as? Bool ?? false
         if let ts = (data["updatedAt"] as? Timestamp) ?? (data["createdAt"] as? Timestamp) {

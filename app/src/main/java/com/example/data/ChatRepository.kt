@@ -12,6 +12,7 @@ import com.example.model.ChatThread
 import com.example.model.ClientPlatform
 import com.example.model.InviteRecord
 import com.example.model.MessageType
+import com.example.model.PhoneDirectoryRecord
 import com.example.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -250,6 +251,145 @@ class ChatRepository(
         }
     }
 
+    suspend fun registerPhoneNumber(
+        e164Phone: String,
+        phoneKey: String,
+        verified: Boolean = true
+    ): Result<Unit> {
+        var currentPath = "users/unknown"
+        return try {
+            val user = auth.currentUser ?: error("User must be signed in with Google.")
+            val uid = user.uid
+            currentPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val snap = userRef.get().await()
+            val oldPhone = snap.getString("phoneNumber")
+            val oldKey = oldPhone?.filter { it.isDigit() }
+            val displayName = (snap.getString("displayName")
+                ?: user.displayName
+                ?: "بەکارهێنەری ڕۆنا").take(80)
+            val inviteCode = snap.getString("inviteCode")
+                ?: generateDeterministicInviteCode(uid)
+            val photoUrl = snap.getString("photoUrl") ?: user.photoUrl?.toString()?.take(500)
+
+            userRef.update(
+                mapOf(
+                    "phoneNumber" to e164Phone,
+                    "phoneVerified" to verified,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (!oldKey.isNullOrBlank() && oldKey != phoneKey) {
+                runCatching {
+                    db.collection("phone_directory").document(oldKey).delete().await()
+                }
+            }
+
+            currentPath = "phone_directory/$phoneKey"
+            val dirRef = db.collection("phone_directory").document(phoneKey)
+            val dirSnap = dirRef.get().await()
+            if (!dirSnap.exists()) {
+                val payload = mapOf(
+                    "phoneKey" to phoneKey,
+                    "phoneNumber" to e164Phone,
+                    "ownerId" to uid,
+                    "displayName" to displayName,
+                    "inviteCode" to inviteCode,
+                    "photoUrl" to photoUrl,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                dirRef.set(payload).await()
+            } else {
+                val update = mapOf(
+                    "phoneNumber" to e164Phone,
+                    "displayName" to displayName,
+                    "inviteCode" to inviteCode,
+                    "photoUrl" to photoUrl,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                dirRef.update(update).await()
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun lookupUserByPhoneNumber(phoneKey: String): Result<PhoneDirectoryRecord?> {
+        val currentPath = "phone_directory/$phoneKey"
+        return try {
+            requireUserId()
+            if (phoneKey.length !in 6..18 || !phoneKey.all { it.isDigit() }) {
+                return Result.success(null)
+            }
+            val snap = db.collection("phone_directory").document(phoneKey).get().await()
+            val entry = snap.toObject(
+                PhoneDirectoryRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startChatByPhoneNumber(e164Phone: String, phoneKey: String): Result<String> {
+        var currentPath = "phone_directory/$phoneKey"
+        return try {
+            val uid = requireUserId()
+            require(phoneKey.length in 6..18 && phoneKey.all { it.isDigit() }) {
+                "ژمارە تەلەفون دروست نییە"
+            }
+
+            val dirSnap = db.collection("phone_directory").document(phoneKey).get().await()
+            val entry = dirSnap.toObject(
+                PhoneDirectoryRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: return Result.failure(PhoneNotRegisteredException(e164Phone))
+
+            val peerUid = entry.ownerId
+            val isSelf = peerUid == uid
+            val members = if (isSelf) listOf(uid) else listOf(uid, peerUid).sorted()
+            val chatId = if (isSelf) "self_$uid" else "dm_${members[0]}_${members[1]}"
+
+            currentPath = "chats/$chatId"
+            val chatRef = db.collection("chats").document(chatId)
+            val existing = chatRef.get().await()
+            if (!existing.exists()) {
+                val payload = mapOf(
+                    "memberUids" to members,
+                    "createdBy" to uid,
+                    "title" to if (isSelf) "تێبینییەکانم و ڤیدیۆی 4K" else entry.displayName.take(100),
+                    "peerName" to entry.displayName.take(100),
+                    "peerPhotoUrl" to entry.photoUrl?.take(500),
+                    "lastMessageText" to "گفتوگۆ لە ڕێگەی ژمارە تەلەفونەوە دەستی پێکرد",
+                    "lastMessageType" to MessageType.TEXT.name,
+                    "selfChat" to isSelf,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                chatRef.set(payload).await()
+            }
+            Result.success(chatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is PhoneNotRegisteredException) {
+                handleFirestoreError(e, OperationType.WRITE, currentPath)
+            }
+            Result.failure(e)
+        }
+    }
+
     fun observeMessages(chatId: String, userId: String): Flow<List<ChatMessage>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
@@ -400,7 +540,8 @@ class ChatRepository(
     suspend fun startCall(
         calleeId: String,
         calleeName: String,
-        callType: CallType
+        callType: CallType,
+        qualityPreset: com.example.model.CallQualityPreset = com.example.model.CallQualityPreset.UHD_4K
     ): Result<String> {
         val path = "calls"
         return try {
@@ -419,6 +560,7 @@ class ChatRepository(
                 "calleeName" to calleeName.ifBlank { "هاوڕێ" }.take(80),
                 "participantUids" to participants,
                 "callType" to callType.name,
+                "qualityPreset" to qualityPreset.name,
                 "status" to CallStatus.RINGING.name,
                 "flashTriggered" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -431,6 +573,31 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCallMediaMode(
+        callId: String,
+        callType: CallType,
+        qualityPreset: com.example.model.CallQualityPreset
+    ): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            require(callId.isNotBlank()) { "Call ID required" }
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "callType" to callType.name,
+                    "qualityPreset" to qualityPreset.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -557,3 +724,7 @@ class ChatRepository(
         )
     }
 }
+
+class PhoneNotRegisteredException(val e164Phone: String) :
+    IllegalStateException("ئەم ژمارەیە هێشتا لە ڕۆناچاتدا تۆمار نەکراوە: $e164Phone")
+

@@ -12,8 +12,13 @@ struct ContentView: View {
             }
         }
         .fullScreenCover(item: $store.activeCall) { call in
-            IncomingCallSheet(call: call)
-                .environmentObject(store)
+            if call.status == .ACCEPTED {
+                LiveCallView(call: call)
+                    .environmentObject(store)
+            } else {
+                IncomingCallSheet(call: call)
+                    .environmentObject(store)
+            }
         }
     }
 }

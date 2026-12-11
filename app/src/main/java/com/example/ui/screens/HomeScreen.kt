@@ -38,11 +38,15 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Hd
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -97,6 +101,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.signOutUser
 import com.example.model.AppPreferences
+import com.example.model.CallQualityPreset
 import com.example.model.CallSession
 import com.example.model.CallStatus
 import com.example.model.CallType
@@ -105,6 +110,8 @@ import com.example.model.ChatThread
 import com.example.model.DeviceRingerState
 import com.example.model.FlashPattern
 import com.example.model.MessageType
+import com.example.model.PhoneDirectoryRecord
+import com.example.model.RingtonePreset
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.UserAvatar
@@ -113,6 +120,8 @@ import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CrimsonDecline
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldOnline
+import com.example.util.CountryDialOption
+import com.example.util.CountryPhoneHelper
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -133,14 +142,20 @@ fun HomeScreen(
     preferences: AppPreferences,
     ringerState: DeviceRingerState,
     isManualTorchActive: Boolean,
+    isPlayingRingtone: Boolean = false,
     hasHardwareFlash: Boolean,
     searchQuery: String,
+    phoneLookupResult: PhoneDirectoryRecord? = null,
+    searchedPhoneE164: String? = null,
+    isSearchingPhone: Boolean = false,
     statusMessage: String?,
     isBusy: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onSelectAdminChat: (String?) -> Unit,
     onAddFriendByCode: (String, (String) -> Unit) -> Unit,
+    onAddFriendByPhone: (String, String, (String) -> Unit, (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onRegisterPhoneNumber: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onSendText: (ChatThread, String) -> Unit,
     onSendOriginalMedia: (ChatThread, android.net.Uri, MessageType?, String) -> Unit,
     onStartCallWithPeer: (ChatThread, CallType) -> Unit,
@@ -150,6 +165,10 @@ fun HomeScreen(
     onSetFlashOnSilent: (Boolean) -> Unit,
     onSetFlashOnVibrate: (Boolean) -> Unit,
     onSetFlashPattern: (FlashPattern) -> Unit,
+    onSetPreferredCallQuality: (CallQualityPreset) -> Unit = {},
+    onSetSelectedRingtone: (RingtonePreset) -> Unit = {},
+    onTogglePreviewRingtone: (RingtonePreset) -> Unit = {},
+    onSetAudioPriorityLowData: (Boolean) -> Unit = {},
     onSetDarkTheme: (Boolean) -> Unit,
     onClearStatusMessage: () -> Unit
 ) {
@@ -330,10 +349,18 @@ fun HomeScreen(
                 ) {
                     when (selectedTab) {
                         0 -> ChatsTabContent(
+                            userProfile = userProfile,
                             chatsState = chatsState,
                             searchQuery = searchQuery,
+                            phoneLookupResult = phoneLookupResult,
+                            searchedPhoneE164 = searchedPhoneE164,
+                            isSearchingPhone = isSearchingPhone,
                             onSearchQueryChange = onSearchQueryChange,
                             onOpenChat = onOpenChat,
+                            onStartChatWithPhone = { e164, key ->
+                                onAddFriendByPhone(e164, key, onOpenChat) {}
+                            },
+                            onOpenPhoneSetup = { selectedTab = 2 },
                             onAddFriend = { showAddFriendDialog = true },
                             onTestCall = { onTriggerTestCall(CallType.VIDEO) }
                         )
@@ -352,10 +379,16 @@ fun HomeScreen(
                             userProfile = userProfile,
                             preferences = preferences,
                             ringerState = ringerState,
+                            isPlayingRingtone = isPlayingRingtone,
                             onSetFlashOnSilent = onSetFlashOnSilent,
                             onSetFlashOnVibrate = onSetFlashOnVibrate,
                             onSetFlashPattern = onSetFlashPattern,
+                            onSetPreferredCallQuality = onSetPreferredCallQuality,
+                            onSetSelectedRingtone = onSetSelectedRingtone,
+                            onTogglePreviewRingtone = onTogglePreviewRingtone,
+                            onSetAudioPriorityLowData = onSetAudioPriorityLowData,
                             onSetDarkTheme = onSetDarkTheme,
+                            onRegisterPhoneNumber = onRegisterPhoneNumber,
                             onCopyCode = { code ->
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 clipboard.setPrimaryClip(ClipData.newPlainText("RonaChat Code", code))
@@ -386,6 +419,7 @@ fun HomeScreen(
                             chat = activeChat,
                             messagesState = messagesState,
                             currentUserId = currentUserId,
+                            preferredQuality = preferences.preferredCallQuality,
                             isBusy = isBusy,
                             showBackButton = false,
                             onBack = {},
@@ -393,8 +427,10 @@ fun HomeScreen(
                             onSendOriginalMedia = { uri, type, cap ->
                                 onSendOriginalMedia(activeChat, uri, type, cap)
                             },
+                            onSelectCallQuality = onSetPreferredCallQuality,
                             onStartAudioCall = { onStartCallWithPeer(activeChat, CallType.AUDIO) },
-                            onStartVideoCall = { onStartCallWithPeer(activeChat, CallType.VIDEO) }
+                            onStartVideoCall = { onStartCallWithPeer(activeChat, CallType.VIDEO) },
+                            onStartScreenShare = { onStartCallWithPeer(activeChat, CallType.SCREEN_SHARE) }
                         )
                     }
                 }
@@ -405,12 +441,24 @@ fun HomeScreen(
     if (showAddFriendDialog) {
         AddFriendByCodeDialog(
             myInviteCode = userProfile?.inviteCode ?: "",
+            myDisplayName = userProfile?.displayName ?: "هاوڕێکەت",
             onDismiss = { showAddFriendDialog = false },
             onConfirmCode = { code ->
                 onAddFriendByCode(code) { chatId ->
                     showAddFriendDialog = false
                     onOpenChat(chatId)
                 }
+            },
+            onConfirmPhone = { e164, key, onNotFound ->
+                onAddFriendByPhone(
+                    e164,
+                    key,
+                    { chatId ->
+                        showAddFriendDialog = false
+                        onOpenChat(chatId)
+                    },
+                    onNotFound
+                )
             }
         )
     }
@@ -472,13 +520,20 @@ private fun RingerBadgeChip(
 
 @Composable
 private fun ChatsTabContent(
+    userProfile: UserProfile?,
     chatsState: UiState<List<ChatThread>>,
     searchQuery: String,
+    phoneLookupResult: PhoneDirectoryRecord?,
+    searchedPhoneE164: String?,
+    isSearchingPhone: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
+    onStartChatWithPhone: (String, String) -> Unit,
+    onOpenPhoneSetup: () -> Unit,
     onAddFriend: () -> Unit,
     onTestCall: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize()) {
         // Search box
         OutlinedTextField(
@@ -498,6 +553,123 @@ private fun ChatsTabContent(
                 .padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag("search_chats_input")
         )
+
+        if (userProfile != null && userProfile.phoneNumber.isNullOrBlank()) {
+            Surface(
+                onClick = onOpenPhoneSetup,
+                color = CobaltPrimary.copy(alpha = 0.10f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "ژمارە تەلەفونەکەت زیاد بکە تا هاوڕێکانت بە ڕەقەم بتدۆزنەوە",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "زیادکردن",
+                        color = CobaltPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (searchedPhoneE164 != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                if (isSearchingPhone) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "گەڕان بەدوای $searchedPhoneE164...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                } else if (phoneLookupResult != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        UserAvatar(
+                            name = phoneLookupResult.displayName,
+                            photoUrl = phoneLookupResult.photoUrl,
+                            size = 46.dp,
+                            showOnlineBadge = true
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = phoneLookupResult.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "📞 ${phoneLookupResult.phoneNumber}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldOnline
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                onStartChatWithPhone(
+                                    phoneLookupResult.phoneNumber,
+                                    phoneLookupResult.phoneKey
+                                )
+                            }
+                        ) {
+                            Text("نامە بنێرە")
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$searchedPhoneE164 لە ڕۆناچاتدا نەدۆزرایەوە",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val myCode = userProfile?.inviteCode ?: ""
+                                CountryPhoneHelper.openWhatsAppWithCode(
+                                    context = context,
+                                    e164Phone = searchedPhoneE164,
+                                    message = "سڵاو! لە ڕۆناچات بەم کۆدە نامەم بۆ بنێرە: $myCode"
+                                )
+                            }
+                        ) {
+                            Text("واتسئاپ")
+                        }
+                    }
+                }
+            }
+        }
 
         when (chatsState) {
             is UiState.Loading -> {
@@ -819,9 +991,28 @@ private fun CallsTabContent(
                         ) {
                             Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("تاقیکردنەوەی پەیوەندی")
+                            Text("کامێرا ${preferences.preferredCallQuality.shortBadge}")
                         }
 
+                        Button(
+                            onClick = { onTriggerTestCall(CallType.SCREEN_SHARE) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = Color.Black),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_screen_share_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Icon(Icons.Rounded.ScreenShare, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("سکرین شەیر")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         OutlinedButton(
                             onClick = onToggleManualTorch,
                             modifier = Modifier.testTag("test_torch_button"),
@@ -836,10 +1027,10 @@ private fun CallsTabContent(
                             Spacer(Modifier.width(6.dp))
                             Text(if (isManualTorchActive) "کوژاندنەوە" else "تێستی فلاش")
                         }
-                    }
 
-                    TextButton(onClick = onRefreshRinger) {
-                        Text("نوێکردنەوەی دۆخی دەنگ / سامت")
+                        TextButton(onClick = onRefreshRinger) {
+                            Text("نوێکردنەوەی دۆخی سامت")
+                        }
                     }
                 }
             }
@@ -937,19 +1128,35 @@ private fun CallsTabContent(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTabContent(
     userProfile: UserProfile?,
     preferences: AppPreferences,
     ringerState: DeviceRingerState,
+    isPlayingRingtone: Boolean,
     onSetFlashOnSilent: (Boolean) -> Unit,
     onSetFlashOnVibrate: (Boolean) -> Unit,
     onSetFlashPattern: (FlashPattern) -> Unit,
+    onSetPreferredCallQuality: (CallQualityPreset) -> Unit,
+    onSetSelectedRingtone: (RingtonePreset) -> Unit,
+    onTogglePreviewRingtone: (RingtonePreset) -> Unit,
+    onSetAudioPriorityLowData: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
+    onRegisterPhoneNumber: (String, String, Boolean) -> Unit,
     onCopyCode: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var copiedFeedback by remember { mutableStateOf(false) }
+    var selectedCountry by remember { mutableStateOf(CountryPhoneHelper.popularAndAllCountries.first()) }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    var phoneInput by remember(userProfile?.phoneNumber) {
+        mutableStateOf(userProfile?.phoneNumber ?: "")
+    }
+    var pendingOtpCode by remember { mutableStateOf<String?>(null) }
+    var otpInput by remember { mutableStateOf("") }
+    var otpError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -990,6 +1197,14 @@ private fun SettingsTabContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!userProfile?.phoneNumber.isNullOrBlank()) {
+                            Text(
+                                text = "📞 ${userProfile?.phoneNumber} ${if (userProfile?.phoneVerified == true) "✓" else ""}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldOnline,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
@@ -1019,19 +1234,168 @@ private fun SettingsTabContent(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        TextButton(
-                            onClick = {
-                                onCopyCode(code)
-                                copiedFeedback = true
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    onCopyCode(code)
+                                    copiedFeedback = true
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "کۆپیکردن", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (copiedFeedback) "کۆپیکرا" else "کۆپی")
                             }
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "کۆپیکردن", modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (copiedFeedback) "کۆپیکرا" else "کۆپی")
+                            TextButton(
+                                onClick = {
+                                    CountryPhoneHelper.openWhatsAppWithCode(
+                                        context = context,
+                                        e164Phone = null,
+                                        message = "سڵاو! لە ڕۆناچات بەم کۆدە یان ژمارە تەلەفونەم نامەم بۆ بنێرە:\nکۆد: $code"
+                                    )
+                                }
+                            ) {
+                                Text("واتسئاپ")
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // International Phone Number & WhatsApp Verification Card (All Countries)
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "ژمارە تەلەفون و کۆدی واتسئاپ (هەموو وڵاتان)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "ژمارەی مۆبایلی هەر وڵاتێک بنووسە؛ کۆدەکە لە ڕێگەی واتسئاپەوە دەنێردرێت بۆ دڵنیاکردنەوە و تا برادەرەکانت بە ڕەقەم نامەت بۆ بنێرن.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { showCountryPicker = true },
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.testTag("settings_country_picker_button")
+                    ) {
+                        Text("${selectedCountry.flag} ${selectedCountry.dialCode}")
+                    }
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { phoneInput = it },
+                        label = { Text("ژمارە (بۆ نموونە 0750... یان +...)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_phone_input")
+                    )
+                }
+
+                val parsedPhone = CountryPhoneHelper.normalizeToE164(selectedCountry.dialCode, phoneInput)
+                Button(
+                    onClick = {
+                        if (parsedPhone != null) {
+                            val code6 = CountryPhoneHelper.generateSixDigitCode()
+                            pendingOtpCode = code6
+                            otpInput = ""
+                            otpError = null
+                            val invite = userProfile?.inviteCode ?: ""
+                            val msg = "کۆدی دڵنیاکردنەوەی ڕۆناچات (RonaChat): $code6\nژمارە: ${parsedPhone.first}\nکۆدی هاوڕێ: $invite"
+                            CountryPhoneHelper.openWhatsAppWithCode(context, parsedPhone.first, msg)
+                        }
+                    },
+                    enabled = parsedPhone != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("send_whatsapp_code_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text("ناردنی کۆد لە ڕێگەی واتسئاپەوە")
+                }
+
+                if (pendingOtpCode != null && parsedPhone != null) {
+                    Surface(
+                        color = EmeraldOnline.copy(alpha = 0.10f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "کۆدە ٦ ژمارەییەکەی واتسئاپ بنووسە بۆ تۆمارکردنی ${parsedPhone.first}:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            OutlinedTextField(
+                                value = otpInput,
+                                onValueChange = { otpInput = it.filter(Char::isDigit).take(6) },
+                                label = { Text("کۆدی ٦ ژمارەیی") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (otpError != null) {
+                                Text(
+                                    text = otpError!!,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (otpInput == pendingOtpCode) {
+                                            onRegisterPhoneNumber(parsedPhone.first, parsedPhone.second, true)
+                                            pendingOtpCode = null
+                                            otpError = null
+                                        } else {
+                                            otpError = "کۆدەکە هەڵەیە، دووبارە سەیری واتسئاپ بکە"
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("پشتڕاستکردنەوە و تۆمارکردن")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onRegisterPhoneNumber(parsedPhone.first, parsedPhone.second, true)
+                                        pendingOtpCode = null
+                                    }
+                                ) {
+                                    Text("تۆمارکردنی خێرا")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showCountryPicker) {
+            CountryPickerDialog(
+                onDismiss = { showCountryPicker = false },
+                onSelect = {
+                    selectedCountry = it
+                    showCountryPicker = false
+                }
+            )
         }
 
         // Silent-mode flash settings
@@ -1112,6 +1476,127 @@ private fun SettingsTabContent(
             }
         }
 
+        // Ringtone / Jaras selection & preview Card
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = CobaltPrimary)
+                    Text(
+                        text = "دەنگی زەنگی پەیوەندی (جەڕەس)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "لە دۆخی ئاساییدا ئەم دەنگە لەگەڵ لەرینەوەدا لێدەدات؛ لە دۆخی هەزەدا تەنها دەلەرێتەوە و فلاش لێدەدات؛ لە دۆخی سامتدا بێدەنگە و تەنها فلاش دادەگیرسێت.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RingtonePreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = preferences.selectedRingtone == preset,
+                            onClick = { onSetSelectedRingtone(preset) },
+                            label = { Text(preset.labelKu) },
+                            modifier = Modifier.testTag("ringtone_chip_${preset.name}")
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { onTogglePreviewRingtone(preferences.selectedRingtone) },
+                    modifier = Modifier.testTag("preview_ringtone_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingRingtone) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isPlayingRingtone) "وەستاندنی زەنگ" else "تاقیکردنەوەی زەنگ")
+                }
+            }
+        }
+
+        // Call & Screen Share Quality Card (4K / 2K / 1080p / 720p)
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Hd, contentDescription = null, tint = CobaltPrimary)
+                    Text(
+                        text = "کوالێتی پەیوەندی کامێرا و سکرین شەیر",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "بە ئارەزووی خۆت کوالێتی پەیوەندییە ڤیدیۆییەکان و سکرین شەیر هەڵبژێرە:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CallQualityPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = preferences.preferredCallQuality == preset,
+                            onClick = { onSetPreferredCallQuality(preset) },
+                            label = { Text(preset.labelKu) },
+                            modifier = Modifier.testTag("quality_chip_${preset.name}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "دۆخی کەمترین خەت (پێشینەی دەنگ)",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "کاتێک خەت خاو دەبێتەوە، وێنەی کامێرا خۆکارانە سووک دەکرێت تا دەنگ بە تەواوی بمێنێت و نەبڕێت",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.audioPriorityLowData,
+                        onCheckedChange = onSetAudioPriorityLowData,
+                        modifier = Modifier.testTag("switch_low_data_audio_priority")
+                    )
+                }
+            }
+        }
+
         // Lossless 4K Info & Theme Card
         Card(
             shape = MaterialTheme.shapes.large,
@@ -1188,34 +1673,146 @@ private fun SettingsTabContent(
 @Composable
 private fun AddFriendByCodeDialog(
     myInviteCode: String,
+    myDisplayName: String,
     onDismiss: () -> Unit,
-    onConfirmCode: (String) -> Unit
+    onConfirmCode: (String) -> Unit,
+    onConfirmPhone: (String, String, (String) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
+    var usePhoneMode by remember { mutableStateOf(true) }
     var codeInput by remember { mutableStateOf("") }
+    var selectedCountry by remember { mutableStateOf(CountryPhoneHelper.popularAndAllCountries.first()) }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    var phoneInput by remember { mutableStateOf("") }
+    var missingPhoneForWhatsApp by remember { mutableStateOf<String?>(null) }
+
+    val parsedPhone = CountryPhoneHelper.normalizeToE164(selectedCountry.dialCode, phoneInput)
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("زیادکردنی هاوڕێ بە کۆد") },
+        title = { Text("نامە ناردن بۆ برادەرەکەت") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "کۆدی هاوڕێکەت بنووسە بۆ دەستپێکردنی گفتوگۆ و پەیوەندی. کۆدەکەی خۆت: $myInviteCode",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                OutlinedTextField(
-                    value = codeInput,
-                    onValueChange = { codeInput = it.uppercase() },
-                    label = { Text("کۆدی ڕۆنا چات (نموونە: RCAB12)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("friend_code_input")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = usePhoneMode,
+                        onClick = { usePhoneMode = true; missingPhoneForWhatsApp = null },
+                        label = { Text("بە ژمارە تەلەفون") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = !usePhoneMode,
+                        onClick = { usePhoneMode = false; missingPhoneForWhatsApp = null },
+                        label = { Text("بە کۆد") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (usePhoneMode) {
+                    Text(
+                        text = "ژمارەی هەر وڵاتێک بنووسە بۆ دۆزینەوەی هاوڕێکەت یان ناردنی کۆد لە واتسئاپەوە:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showCountryPicker = true },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.testTag("dialog_country_picker_button")
+                        ) {
+                            Text("${selectedCountry.flag} ${selectedCountry.dialCode}")
+                        }
+                        OutlinedTextField(
+                            value = phoneInput,
+                            onValueChange = {
+                                phoneInput = it
+                                missingPhoneForWhatsApp = null
+                            },
+                            label = { Text("ژمارە تەلەفون") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("friend_phone_input")
+                        )
+                    }
+
+                    if (missingPhoneForWhatsApp != null) {
+                        Surface(
+                            color = AmberFlash.copy(alpha = 0.14f),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "ئەم ژمارەیە هێشتا لە ڕۆناچات تۆمار نەکراوە. کۆدەکەی بۆ بنێرە لە واتسئاپەوە:",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Button(
+                                    onClick = {
+                                        val inviteMsg = "سڵاو! من $myDisplayName ـم لە ڕۆناچات (RonaChat). بەم کۆدە نامەم بۆ بنێرە: $myInviteCode"
+                                        CountryPhoneHelper.openWhatsAppWithCode(
+                                            context = context,
+                                            e164Phone = missingPhoneForWhatsApp,
+                                            message = inviteMsg
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("ناردنی کۆد لە واتسئاپەوە")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "کۆدی هاوڕێکەت بنووسە. کۆدەکەی خۆت: $myInviteCode",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it.uppercase() },
+                        label = { Text("کۆدی ڕۆنا چات (نموونە: RCAB12)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("friend_code_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            CountryPhoneHelper.openWhatsAppWithCode(
+                                context = context,
+                                e164Phone = null,
+                                message = "سڵاو! لە ڕۆناچات بەم کۆدە زیادم بکە: $myInviteCode"
+                            )
+                        }
+                    ) {
+                        Text("ناردنی کۆدەکەم لە ڕێگەی واتسئاپەوە")
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (codeInput.isNotBlank()) onConfirmCode(codeInput) },
-                enabled = codeInput.isNotBlank(),
+                onClick = {
+                    if (usePhoneMode) {
+                        val parsed = parsedPhone ?: return@Button
+                        onConfirmPhone(parsed.first, parsed.second) { missingPhone ->
+                            missingPhoneForWhatsApp = missingPhone
+                        }
+                    } else if (codeInput.isNotBlank()) {
+                        onConfirmCode(codeInput)
+                    }
+                },
+                enabled = if (usePhoneMode) parsedPhone != null else codeInput.isNotBlank(),
                 modifier = Modifier.testTag("confirm_add_friend_button")
             ) {
                 Text("دەستپێکردن")
@@ -1224,6 +1821,81 @@ private fun AddFriendByCodeDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("پاشگەزبوونەوە")
+            }
+        }
+    )
+
+    if (showCountryPicker) {
+        CountryPickerDialog(
+            onDismiss = { showCountryPicker = false },
+            onSelect = {
+                selectedCountry = it
+                showCountryPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun CountryPickerDialog(
+    onDismiss: () -> Unit,
+    onSelect: (CountryDialOption) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            CountryPhoneHelper.popularAndAllCountries
+        } else {
+            CountryPhoneHelper.popularAndAllCountries.filter {
+                it.nameKu.lowercase().contains(q) ||
+                    it.dialCode.contains(q) ||
+                    it.isoCode.lowercase().contains(q)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("وڵات هەڵبژێرە (هەموو وڵاتان)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("گەڕان بە ناو یان کۆد (+964, +44...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(modifier = Modifier.height(300.dp)) {
+                    items(filtered, key = { "${it.isoCode}_${it.dialCode}" }) { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(option) }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${option.flag}  ${option.nameKu}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = option.dialCode,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("داخستن")
             }
         }
     )

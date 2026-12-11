@@ -45,6 +45,21 @@ service cloud.firestore {
              data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              (!('platform' in data) || (data.platform is string && data.platform in ['ANDROID', 'IOS'])) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 20 && data.phoneNumber.matches('^\\+[0-9]{6,18}$'))) &&
+             (!('phoneVerified' in data) || data.phoneVerified is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPhoneEntry(data) {
+      return data.phoneKey is string && data.phoneKey.size() >= 6 && data.phoneKey.size() <= 18 &&
+             data.phoneKey.matches('^[0-9]{6,18}$') &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 7 && data.phoneNumber.size() <= 20 &&
+             data.phoneNumber.matches('^\\+[0-9]{6,18}$') &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -99,7 +114,8 @@ service cloud.firestore {
              isValidMemberList(data.participantUids) &&
              data.callerId in data.participantUids &&
              data.calleeId in data.participantUids &&
-             data.callType in ['AUDIO', 'VIDEO'] &&
+             data.callType in ['AUDIO', 'VIDEO', 'SCREEN_SHARE'] &&
+             (!('qualityPreset' in data) || (data.qualityPreset is string && data.qualityPreset in ['UHD_4K', 'QHD_2K', 'FHD_1080P', 'HD_720P', 'ECO_LOW_DATA'])) &&
              data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED'] &&
              data.flashTriggered is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -116,7 +132,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'inviteCode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'inviteCode', 'platform', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'inviteCode', 'platform', 'phoneNumber', 'phoneVerified', 'createdAt', 'updatedAt']) &&
                        isValidUserPrivate(incoming());
 
       allow update: if isSignedIn() &&
@@ -125,9 +141,34 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUserPrivate(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'inviteCode', 'platform', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'inviteCode', 'platform', 'phoneNumber', 'phoneVerified', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // --- 2b. International Phone Number Directory (Exact lookup only, no public scraping) ---
+    match /phone_directory/{phoneKey} {
+      allow get: if isSignedIn() && isValidId(phoneKey);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(phoneKey) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().phoneKey == phoneKey &&
+                       incoming().keys().hasAll(['phoneKey', 'phoneNumber', 'ownerId', 'displayName', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['phoneKey', 'phoneNumber', 'ownerId', 'displayName', 'inviteCode', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidPhoneEntry(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(phoneKey) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().phoneKey == existing().phoneKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPhoneEntry(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['phoneNumber', 'displayName', 'inviteCode', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(phoneKey) && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // --- 2. Public Friend Invite Codes ---
@@ -213,7 +254,7 @@ service cloud.firestore {
                        incoming().callerId == request.auth.uid &&
                        incoming().status == 'RINGING' &&
                        incoming().keys().hasAll(['callerId', 'callerName', 'calleeId', 'calleeName', 'participantUids', 'callType', 'status', 'flashTriggered', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'participantUids', 'callType', 'status', 'flashTriggered', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'participantUids', 'callType', 'qualityPreset', 'status', 'flashTriggered', 'createdAt', 'updatedAt']) &&
                        isValidCall(incoming());
 
       allow update: if isSignedIn() &&
@@ -224,9 +265,8 @@ service cloud.firestore {
                        incoming().callerId == existing().callerId &&
                        incoming().calleeId == existing().calleeId &&
                        incoming().participantUids == existing().participantUids &&
-                       incoming().callType == existing().callType &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'flashTriggered', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'flashTriggered', 'callType', 'qualityPreset', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(callId) && (existing().callerId == request.auth.uid || isAdmin());
     }
