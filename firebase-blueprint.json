@@ -1,0 +1,116 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user profile with Google account PII, accessible by owner or verified admin (rahand.plus1@gmail.com).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Google account email address (PII)." },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL." },
+        "inviteCode": { "type": "string", "description": "Shareable friend connection code." },
+        "platform": { "type": "string", "enum": ["ANDROID", "IOS"], "description": "Client platform (ANDROID or IOS)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "email", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Public non-PII friend invite lookup keyed by inviteCode.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "description": "Unique friend invite code." },
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of code owner." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "photoUrl": { "type": "string", "description": "Optional public avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["inviteCode", "ownerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Messenger-style conversation thread between 1 or 2 participants across Android and iOS.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "List of participant UIDs (1 or 2)." },
+        "createdBy": { "type": "string", "description": "UID of user who created the chat." },
+        "title": { "type": "string", "description": "Conversation title." },
+        "peerName": { "type": "string", "description": "Optional peer display name." },
+        "peerPhotoUrl": { "type": "string", "description": "Optional peer avatar URL." },
+        "lastMessageText": { "type": "string", "description": "Preview of the latest message." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "VIDEO_4K", "IMAGE", "FILE", "CALL"], "description": "Type of latest message." },
+        "selfChat": { "type": "boolean", "description": "True if this is a personal saved-media chat." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["memberUids", "createdBy", "title", "lastMessageText", "lastMessageType", "selfChat", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable chat message supporting text and lossless 4K video/file metadata.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Parent chat document ID." },
+        "senderId": { "type": "string", "description": "Sender Firebase Auth UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "memberUids": { "type": "array", "description": "Denormalized list of chat member UIDs." },
+        "messageType": { "type": "string", "enum": ["TEXT", "VIDEO_4K", "IMAGE", "FILE", "CALL"], "description": "Message payload type." },
+        "text": { "type": "string", "description": "Message text or caption." },
+        "attachmentName": { "type": "string", "description": "Original filename." },
+        "attachmentMimeType": { "type": "string", "description": "MIME type." },
+        "attachmentSizeBytes": { "type": "integer", "description": "Exact uncompressed byte size." },
+        "attachmentWidth": { "type": "integer", "description": "Video/image pixel width." },
+        "attachmentHeight": { "type": "integer", "description": "Video/image pixel height." },
+        "attachmentDurationMs": { "type": "integer", "description": "Video duration in milliseconds." },
+        "attachmentLocalPath": { "type": "string", "description": "Local original-quality file path on sender device." },
+        "losslessOriginal": { "type": "boolean", "description": "True when preserved byte-for-byte without compression." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "messageType", "text", "losslessOriginal", "createdAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time call signaling document triggering silent-mode flashlight alerts.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string", "description": "Caller Firebase Auth UID." },
+        "callerName": { "type": "string", "description": "Caller display name." },
+        "callerPhotoUrl": { "type": "string", "description": "Optional caller avatar URL." },
+        "calleeId": { "type": "string", "description": "Callee Firebase Auth UID." },
+        "calleeName": { "type": "string", "description": "Callee display name." },
+        "participantUids": { "type": "array", "description": "Participant UIDs (1 or 2)." },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"], "description": "Audio or Video call." },
+        "status": { "type": "string", "enum": ["RINGING", "ACCEPTED", "DECLINED", "ENDED", "MISSED"], "description": "Current call state." },
+        "flashTriggered": { "type": "boolean", "description": "Whether silent-mode flash alert was triggered." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "participantUids", "callType", "status", "flashTriggered", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "User profiles accessible by owner or verified admin."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Public friend invite code lookups without PII."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Messenger-style conversations."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages within a conversation."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Real-time call signaling documents."
+    }
+  }
+}

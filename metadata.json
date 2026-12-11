@@ -1,0 +1,6 @@
+{
+  "name": "RonaChat",
+  "description": "Messenger-style calling and messaging app with Google Sign-In, silent-mode incoming call flash alerts, and original-quality 4K video and file sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

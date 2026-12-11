@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">RonaChat</string>
+    <string name="sign_in_with_google">چوونەژوورەوە بە گووگڵ / جیمەیڵ</string>
+    <string name="welcome_title">ڕۆنا چات — پەیوەندی و نامەی خێرا</string>
+    <string name="welcome_subtitle">چوونەژوورەوە بە جیمەیڵ، ئاگادارکردنەوەی فلاش لە دۆخی سامتدا، و ناردنی ڤیدیۆی 4K بە کوالێتی ڕەسەن.</string>
+    <string name="tab_chats">گفتوگۆکان</string>
+    <string name="tab_calls">پەیوەندییەکان</string>
+    <string name="tab_settings">ڕێکخستنەکان</string>
+    <string name="tab_admin">ئەدمین</string>
+    <string name="search_chats_hint">گەڕان لە گفتوگۆکاندا...</string>
+    <string name="no_chats_title">هێشتا گفتوگۆت نییە</string>
+    <string name="no_chats_subtitle">کۆدی هاوڕێیەکەت زیاد بکە یان تێبینییە تایبەتەکانت بەکاربهێنە بۆ ناردنی فایل و ڤیدیۆی 4K.</string>
+    <string name="message_input_hint">نامەیەک بنووسە...</string>
+    <string name="lossless_badge">کوالێتی ڕەسەن • 0% کەمکردنەوە</string>
+    <string name="silent_flash_active">فلاش چالاکە — مۆبایل لە دۆخی سامتدایە</string>
+    <string name="incoming_call_audio">پەیوەندی دەنگی هاتوو...</string>
+    <string name="incoming_call_video">پەیوەندی ڤیدیۆیی هاتوو...</string>
+    <string name="accept_call">وەڵامدانەوە</string>
+    <string name="decline_call">ڕەتکردنەوە</string>
+    <string name="end_call">کۆتاییهێنان</string>
+    <string name="sign_out">چوونەدەرەوە</string>
+</resources>
